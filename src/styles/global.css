@@ -285,6 +285,7 @@ h1 { margin: 11px 0 7px; color: #24283a; font: 700 27px/1.2 'Manrope', sans-seri
 .component-render-error { margin: 12px 0 0; color: #b14c4c; font-size: 10px; }
 .submitted-component, .completion-note { display: inline-flex; align-items: center; gap: 7px; margin-top: 11px; padding: 7px 10px; border: 1px solid #dcefe4; border-radius: 6px; background: #f3faf6; color: #498467; font-size: 9px; text-transform: capitalize; }
 .submitted-component > span, .completion-note > span { display: grid; width: 14px; height: 14px; place-items: center; border-radius: 50%; background: #52a77c; color: #fff; font-size: 8px; }
+.component-edit-button { margin-left: 6px; padding: 2px 0; border: 0; background: transparent; color: #178457; font: inherit; text-decoration: underline; cursor: pointer; }
 .completion-note { text-transform: none; }
 .typing-indicator { display: flex; align-items: center; gap: 12px; margin: 2px 0 22px; }
 .typing-content { display: flex; align-items: center; gap: 10px; }

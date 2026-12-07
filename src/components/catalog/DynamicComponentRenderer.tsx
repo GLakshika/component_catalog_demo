@@ -1,6 +1,6 @@
+import { useEffect } from 'react';
 import { getComponentById } from '../../registry/componentRegistry';
-import type { AgentComponentRequest } from '../../types/AgentTypes';
-import type { CatalogFormInitialValues, ComponentFormValues } from '../../types/ComponentTypes';
+import type { ComponentLifecycleStatus, ComponentFormValues, ComponentId, CatalogFormInitialValues } from '../../types/ComponentTypes';
 
 const initialValueFields: (keyof CatalogFormInitialValues)[] = [
   'connectionName',
@@ -8,6 +8,7 @@ const initialValueFields: (keyof CatalogFormInitialValues)[] = [
   'authMethod',
   'token',
   'repository',
+  'issueState',
   'state',
   'labels',
   'assignee',
@@ -19,23 +20,37 @@ const initialValueFields: (keyof CatalogFormInitialValues)[] = [
   'writeMode',
 ];
 
-function getSafeInitialValues(props?: Record<string, unknown>): CatalogFormInitialValues {
+function getSafeInitialValues(configuration?: Record<string, unknown>): CatalogFormInitialValues {
   const values: CatalogFormInitialValues = {};
-  for (const [key, value] of Object.entries(props ?? {})) {
+  for (const [key, value] of Object.entries(configuration ?? {})) {
     if (initialValueFields.includes(key as keyof CatalogFormInitialValues) && typeof value === 'string') {
       values[key as keyof CatalogFormInitialValues] = value;
     }
   }
+  if (typeof values.issueState === 'string') values.state = values.issueState;
   return values;
 }
 
 interface DynamicComponentRendererProps {
-  request: AgentComponentRequest;
-  onSubmit: (componentId: AgentComponentRequest['componentId'], values: ComponentFormValues) => void;
+  componentId: ComponentId;
+  configuration?: Record<string, unknown>;
+  lifecycleStatus: ComponentLifecycleStatus;
+  onActivate: () => void;
+  onSubmit: (componentId: ComponentId, values: ComponentFormValues) => void;
 }
 
-export function DynamicComponentRenderer({ request, onSubmit }: DynamicComponentRendererProps) {
-  const definition = getComponentById(request.componentId);
+export function DynamicComponentRenderer({
+  componentId,
+  configuration,
+  lifecycleStatus,
+  onActivate,
+  onSubmit,
+}: DynamicComponentRendererProps) {
+  useEffect(() => {
+    if (lifecycleStatus === 'requested') onActivate();
+  }, [lifecycleStatus, onActivate]);
+
+  const definition = getComponentById(componentId);
   if (!definition) {
     return <p className="component-render-error">This component is not available in the catalog.</p>;
   }
@@ -48,11 +63,15 @@ export function DynamicComponentRenderer({ request, onSubmit }: DynamicComponent
         <div>
           <strong>{definition.name}</strong>
           <span>{definition.description}</span>
+          <small>
+            Required: {definition.requiredFields.join(', ')}
+            {definition.optionalFields.length > 0 && ` · Optional: ${definition.optionalFields.join(', ')}`}
+          </small>
         </div>
       </div>
       <Component
-        initialValues={getSafeInitialValues(request.props)}
-        onSubmit={(values) => onSubmit(definition.id, values)}
+        initialValues={getSafeInitialValues(configuration)}
+        onSubmit={(values) => onSubmit(definition.componentId, values)}
       />
     </div>
   );

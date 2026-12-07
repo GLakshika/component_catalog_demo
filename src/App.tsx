@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { ChatComposer } from './components/chat/ChatComposer';
 import { ChatMessage } from './components/chat/ChatMessage';
 import {
+  getConfigurationsFromIntegrationContext,
   mergeConfigurationsIntoIntegrationContext,
   respondToConversation,
   updateIntegrationContext,
@@ -13,7 +14,11 @@ import type {
   IntegrationContext,
   IntegrationConfigurationState,
 } from './types/AgentTypes';
-import type { ComponentFormValues, ComponentId } from './types/ComponentTypes';
+import type {
+  ComponentFormValues,
+  ComponentId,
+  ComponentLifecycleStatus,
+} from './types/ComponentTypes';
 
 const welcomeMessage: ChatMessageData = {
   id: 'welcome',
@@ -26,10 +31,6 @@ const suggestions = [
   'Set up a GitHub connection',
   'Choose a spreadsheet destination',
 ];
-
-function emptyConfiguration(): IntegrationConfigurationState {
-  return { github: {}, googleSheets: {} };
-}
 
 function emptyIntegrationContext(): IntegrationContext {
   return { github: {}, googleSheets: {} };
@@ -144,9 +145,9 @@ function toConversationHistory(messages: ChatMessageData[]): ConversationTurn[] 
 }
 
 function getPendingComponents(messages: ChatMessageData[]): ComponentId[] {
-  return messages.flatMap((message) => (
-    message.component && message.componentStatus !== 'submitted' ? [message.component.componentId] : []
-  ));
+  return [...new Set(messages.flatMap((message) => (
+    message.component && message.componentStatus !== 'completed' ? [message.component.componentId] : []
+  )))];
 }
 
 function createMessageId() {
@@ -155,11 +156,12 @@ function createMessageId() {
 
 export default function App() {
   const [messages, setMessages] = useState<ChatMessageData[]>([welcomeMessage]);
-  const [configurations, setConfigurations] = useState<IntegrationConfigurationState>(emptyConfiguration);
   const [integrationContext, setIntegrationContext] = useState<IntegrationContext>(emptyIntegrationContext);
   const [isLoading, setIsLoading] = useState(false);
   const [agentError, setAgentError] = useState('');
+  const submissionInFlightRef = useRef(false);
   const messageEndRef = useRef<HTMLDivElement>(null);
+  const configurations = getConfigurationsFromIntegrationContext(integrationContext);
 
   function scrollToLatestMessage() {
     requestAnimationFrame(() => messageEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }));
@@ -170,13 +172,18 @@ export default function App() {
     setAgentError('');
     try {
       const response = await respondToConversation(context);
-      const existingForm = response.component && currentMessages.find((message) => (
-        message.componentStatus === 'pending'
-        && message.component?.componentId === response.component?.componentId
+      const existingForm = response.component && [...currentMessages].reverse().find((message) => (
+        message.component?.componentId === response.component?.componentId
       ));
       const messagesWithUpdatedForm = existingForm
         ? currentMessages.map((message) => (
-          message.id === existingForm.id ? { ...message, component: response.component } : message
+          message.id === existingForm.id
+            ? {
+              ...message,
+              component: response.component,
+              componentStatus: response.componentStatus ?? message.componentStatus,
+            }
+            : message
         ))
         : currentMessages;
       setMessages([
@@ -186,7 +193,9 @@ export default function App() {
           role: 'assistant',
           content: response.message,
           component: existingForm ? undefined : response.component,
-          componentStatus: response.component && !existingForm ? 'pending' : undefined,
+          componentStatus: response.component && !existingForm
+            ? response.componentStatus ?? 'requested'
+            : undefined,
           conversationComplete: response.conversationComplete,
         },
       ]);
@@ -201,6 +210,7 @@ export default function App() {
   function sendMessage(text: string) {
     if (isLoading) return;
     const nextIntegrationContext = updateIntegrationContext(integrationContext, text);
+    const nextConfigurations = getConfigurationsFromIntegrationContext(nextIntegrationContext);
     setIntegrationContext(nextIntegrationContext);
     const userMessage: ChatMessageData = {
       id: createMessageId(),
@@ -211,7 +221,7 @@ export default function App() {
     setMessages(nextMessages);
     void askAgent({
       history: toConversationHistory(nextMessages),
-      configurations,
+      configurations: nextConfigurations,
       integrationContext: nextIntegrationContext,
       pendingComponents: getPendingComponents(nextMessages),
     }, nextMessages);
@@ -219,20 +229,37 @@ export default function App() {
   }
 
   function submitComponent(messageId: string, componentId: ComponentId, values: ComponentFormValues) {
-    if (isLoading) return;
+    if (submissionInFlightRef.current) {
+      setAgentError('That form submission is already being processed.');
+      return;
+    }
+    if (isLoading) {
+      setAgentError('Please wait for the assistant to finish before submitting the form.');
+      return;
+    }
+    const submittedMessage = messages.find((message) => message.id === messageId);
+    if (
+      !submittedMessage?.component
+      || submittedMessage.component.componentId !== componentId
+      || submittedMessage.componentStatus === 'completed'
+    ) {
+      setAgentError('This form is no longer active. Reopen it before submitting changes.');
+      return;
+    }
+    submissionInFlightRef.current = true;
     let nextConfigurations: IntegrationConfigurationState;
     try {
       nextConfigurations = saveConfiguration(configurations, componentId, values);
     } catch (error) {
+      submissionInFlightRef.current = false;
       setAgentError(error instanceof Error ? error.message : 'The submitted configuration is incomplete.');
       return;
     }
     const nextIntegrationContext = mergeConfigurationsIntoIntegrationContext(integrationContext, nextConfigurations);
     const nextMessages = messages.map((message) => (
-      message.id === messageId ? { ...message, componentStatus: 'submitted' as const } : message
+      message.id === messageId ? { ...message, componentStatus: 'completed' as const } : message
     ));
     setMessages(nextMessages);
-    setConfigurations(nextConfigurations);
     setIntegrationContext(nextIntegrationContext);
     void askAgent({
       history: toConversationHistory(nextMessages),
@@ -240,16 +267,35 @@ export default function App() {
       integrationContext: nextIntegrationContext,
       pendingComponents: getPendingComponents(nextMessages),
       latestSubmission: { componentId, values },
-    }, nextMessages);
+    }, nextMessages).finally(() => {
+      submissionInFlightRef.current = false;
+    });
     scrollToLatestMessage();
+  }
+
+  function updateComponentStatus(messageId: string, status: ComponentLifecycleStatus) {
+    setMessages((currentMessages) => currentMessages.map((message) => (
+      message.id === messageId && message.componentStatus === 'requested'
+        ? { ...message, componentStatus: status }
+        : message
+    )));
   }
 
   function startNewConversation() {
     if (isLoading) return;
     setMessages([welcomeMessage]);
-    setConfigurations(emptyConfiguration());
     setIntegrationContext(emptyIntegrationContext());
     setAgentError('');
+  }
+
+  function editComponent(componentId: ComponentId) {
+    const editPrompts: Record<ComponentId, string> = {
+      'github-connection': 'Edit the GitHub connection settings.',
+      'github-issues': 'Edit the GitHub issue filters.',
+      'google-sheets-connection': 'Edit the Google Sheets connection.',
+      'sheets-destination': 'Edit the Sheets destination.',
+    };
+    sendMessage(editPrompts[componentId]);
   }
 
   const showSuggestions = messages.length === 1;
@@ -292,7 +338,13 @@ export default function App() {
             <div className="chat-thread">
               <div className="thread-date">TODAY</div>
               {messages.map((message) => (
-                <ChatMessage key={message.id} message={message} onFormSubmit={submitComponent} />
+                <ChatMessage
+                  key={message.id}
+                  message={message}
+                  onFormSubmit={submitComponent}
+                  onComponentStatusChange={updateComponentStatus}
+                  onEditComponent={editComponent}
+                />
               ))}
               {isLoading && (
                 <div className="typing-indicator" role="status" aria-label="Assistant is thinking">

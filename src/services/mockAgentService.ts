@@ -72,7 +72,10 @@ function extractConversationIntent(text: string) {
   const repositoryAfterUse = text.match(
     /\buse\s+["'`]?([a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?(?:\/[a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?)?)\s+as\s+(?:my\s+)?(?:github\s+)?(?:repository|repo)\b/i,
   );
-  const repository = repositoryMatch?.[1] ?? repositoryAfterUse?.[1];
+  const repositoryAfterFrom = mentionsIssues && mentionsGitHub
+    ? text.match(/\bfrom\s+(?:the\s+)?(?!github\b|google\b|sheets?\b)([a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?(?:\/[a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?)?)/i)
+    : null;
+  const repository = repositoryMatch?.[1] ?? repositoryAfterUse?.[1] ?? repositoryAfterFrom?.[1];
   if (knownRepository) result.github.repository = knownRepository.value;
   else if (repository) result.github.repository = repository;
 
@@ -151,7 +154,46 @@ export function mergeConfigurationsIntoIntegrationContext(
       ...(destination ? {
         spreadsheet: destination.spreadsheet,
         worksheet: destination.worksheet,
+        range: destination.range,
+        writeMode: destination.writeMode,
       } : {}),
+    },
+  };
+}
+
+export function getConfigurationsFromIntegrationContext(
+  context: IntegrationContext,
+): IntegrationConfigurationState {
+  const { repository, issueState, labels, assignee, limit } = context.github;
+  const destination = context.googleSheets;
+  const issues = repository !== undefined && issueState !== undefined && limit !== undefined
+    ? {
+      repository,
+      state: issueState,
+      labels: labels ?? '',
+      assignee: assignee ?? '',
+      limit,
+    }
+    : undefined;
+  const sheetsDestination = destination.spreadsheet !== undefined
+    && destination.worksheet !== undefined
+    && destination.writeMode !== undefined
+    ? {
+      spreadsheet: destination.spreadsheet,
+      worksheet: destination.worksheet,
+      range: destination.range ?? '',
+      writeMode: destination.writeMode,
+    }
+    : undefined;
+
+  return {
+    github: {
+      ...(context.github.connection ? { connection: context.github.connection } : {}),
+      ...(issues ? { issues } : {}),
+    },
+    googleSheets: {
+      ...(context.googleSheets.connection ? { connection: context.googleSheets.connection } : {}),
+      ...(sheetsDestination ? { destination: sheetsDestination } : {}),
     },
   };
 }
@@ -397,7 +439,7 @@ function getComponentPrefills(componentId: ComponentId, context: AgentContext): 
   const integrationContextValues: Partial<CatalogFormInitialValues> = componentId === 'github-issues'
     ? {
       repository: context.integrationContext.github.repository,
-      state: context.integrationContext.github.issueState,
+      issueState: context.integrationContext.github.issueState,
       labels: context.integrationContext.github.labels,
       assignee: context.integrationContext.github.assignee,
       limit: context.integrationContext.github.limit === undefined
@@ -408,19 +450,22 @@ function getComponentPrefills(componentId: ComponentId, context: AgentContext): 
       ? {
         spreadsheet: context.integrationContext.googleSheets.spreadsheet,
         worksheet: context.integrationContext.googleSheets.worksheet,
+        range: context.integrationContext.googleSheets.range,
+        writeMode: context.integrationContext.googleSheets.writeMode,
       }
       : {};
-  const latestTurnValues = getConversationPrefills(componentId, [{
-    role: 'user',
-    content: getLatestUserText(context.history),
-  }]);
 
-  return {
+  const prefills = {
     ...priorConversationValues,
     ...savedConfiguration,
     ...integrationContextValues,
-    ...latestTurnValues,
   };
+  if (componentId === 'github-issues') {
+    const { state, ...otherValues } = prefills;
+    const issueState = prefills.issueState ?? state;
+    return issueState ? { ...otherValues, issueState } : otherValues;
+  }
+  return prefills;
 }
 
 function getCorrectionTarget(text: string): ComponentId | undefined {
@@ -478,6 +523,7 @@ function getCorrectionResponse(context: AgentContext, componentId: ComponentId):
       componentId,
       props: getComponentPrefills(componentId, context),
     },
+    componentStatus: 'needs_update',
     conversationComplete: false,
   };
 }
@@ -521,24 +567,39 @@ function getClarifyingResponse(context: AgentContext): string {
   return 'I can configure GitHub issue retrieval, a Google Sheets destination, or both. Which would you like to set up?';
 }
 
+function getSubmissionAcknowledgement(context: AgentContext): string | undefined {
+  const submission = context.latestSubmission;
+  if (!submission) return undefined;
+  if (submission.componentId === 'github-issues') {
+    const repository = submission.values.repository?.trim();
+    const state = submission.values.state;
+    if (repository && (state === 'open' || state === 'closed' || state === 'all')) {
+      const stateLabel = state === 'all' ? 'all' : state;
+      return `Got it! I’ll retrieve ${stateLabel} issues from ${repository}.`;
+    }
+  }
+  return `Thanks, your ${componentNames[submission.componentId]} settings are saved in this local preview.`;
+}
+
 function getCompletionMessage(context: AgentContext): string {
+  const acknowledgement = getSubmissionAcknowledgement(context);
+  const confirmation = acknowledgement ? `${acknowledgement} ` : '';
   if (context.latestSubmission) {
-    return `All required details are present. Your ${componentNames[context.latestSubmission.componentId]} was saved to this local preview; no account was connected and no data was moved.`;
+    return `${confirmation}All required details are present in this local preview; no account was connected and no data was moved.`;
   }
   return 'All required details are present in this local preview. No account was connected and no data was moved.';
 }
 
 function getNextStepMessage(context: AgentContext, componentId: ComponentId): string {
-  const confirmation = context.latestSubmission
-    ? `Thanks, your ${componentNames[context.latestSubmission.componentId]} details are saved in this preview. `
-    : '';
+  const confirmation = getSubmissionAcknowledgement(context);
+  const confirmationText = confirmation ? `${confirmation} ` : '';
   const hasPrefill = Object.keys(getComponentPrefills(componentId, context)).length > 0;
   const prefillMessage = hasPrefill ? ' I’ve filled in any details you already shared; please review them.' : '';
   const missing = getMissingRequiredFields(componentId, context.configurations);
   const followup = context.latestSubmission && missing.length > 0
     ? ` I still need ${missing.join(', ')}.`
     : '';
-  return `${confirmation}${promptForComponent[componentId]}${prefillMessage}${followup}`;
+  return `${confirmationText}${promptForComponent[componentId]}${prefillMessage}${followup}`;
 }
 
 function getMissingFieldsMessage(componentId: ComponentId, context: AgentContext): string {
@@ -591,22 +652,24 @@ export async function respondToConversation(context: AgentContext): Promise<Agen
   await new Promise((resolve) => setTimeout(resolve, 350));
 
   const latestText = getLatestUserText(context.history);
-  const correctionTarget = getCorrectionTarget(latestText);
-  if (correctionTarget) {
-    return getCorrectionResponse(context, correctionTarget);
-  }
+  if (!context.latestSubmission) {
+    const correctionTarget = getCorrectionTarget(latestText);
+    if (correctionTarget) {
+      return getCorrectionResponse(context, correctionTarget);
+    }
 
-  const informationalResponse = getInformationalResponse(latestText);
-  if (informationalResponse) {
-    return { message: informationalResponse, conversationComplete: false };
-  }
+    const informationalResponse = getInformationalResponse(latestText);
+    if (informationalResponse) {
+      return { message: informationalResponse, conversationComplete: false };
+    }
 
-  const hasTaskLanguage = /\b(github|issues?|repository|repositories|repo|repos|google|sheets?|spreadsheet|worksheet|destination|connection|account|token|labels?|assignee|range|append|update|configure|connect|retrieve|fetch|sync|save|store|export|pull)\b/i.test(latestText)
-    || /\b[a-z0-9_.-]+\/[a-z0-9_.-]+\b/i.test(latestText)
-    || isAffirmativeClarification(context)
-    || isPrefillReply(context, latestText);
-  if (!hasTaskLanguage && latestText) {
-    return { message: getUnrelatedResponse(context), conversationComplete: false };
+    const hasTaskLanguage = /\b(github|issues?|repository|repositories|repo|repos|google|sheets?|spreadsheet|worksheet|destination|connection|account|token|labels?|assignee|range|append|update|configure|connect|retrieve|fetch|sync|save|store|export|pull)\b/i.test(latestText)
+      || /\b[a-z0-9_.-]+\/[a-z0-9_.-]+\b/i.test(latestText)
+      || isAffirmativeClarification(context)
+      || isPrefillReply(context, latestText);
+    if (!hasTaskLanguage && latestText) {
+      return { message: getUnrelatedResponse(context), conversationComplete: false };
+    }
   }
 
   const requested = getRequestedComponents(context);

@@ -1,14 +1,28 @@
 import type { ChatMessage as ChatMessageData } from '../../types/AgentTypes';
-import type { ComponentFormValues } from '../../types/ComponentTypes';
+import type {
+  ComponentFormValues,
+  ComponentId,
+  ComponentLifecycleStatus,
+} from '../../types/ComponentTypes';
 import { DynamicComponentRenderer } from '../catalog/DynamicComponentRenderer';
 
 interface ChatMessageProps {
   message: ChatMessageData;
-  onFormSubmit: (messageId: string, componentId: NonNullable<ChatMessageData['component']>['componentId'], values: ComponentFormValues) => void;
+  onFormSubmit: (messageId: string, componentId: ComponentId, values: ComponentFormValues) => void;
+  onComponentStatusChange: (messageId: string, status: ComponentLifecycleStatus) => void;
+  onEditComponent: (componentId: ComponentId) => void;
 }
 
-export function ChatMessage({ message, onFormSubmit }: ChatMessageProps) {
+export function ChatMessage({
+  message,
+  onFormSubmit,
+  onComponentStatusChange,
+  onEditComponent,
+}: ChatMessageProps) {
   const isAssistant = message.role === 'assistant';
+  const completedComponentId = message.componentStatus === 'completed'
+    ? message.component?.componentId
+    : undefined;
 
   return (
     <article className={`chat-message ${message.role}`}>
@@ -24,15 +38,24 @@ export function ChatMessage({ message, onFormSubmit }: ChatMessageProps) {
         {message.conversationComplete && (
           <div className="completion-note"><span>✓</span> Configuration complete · preview only</div>
         )}
-        {message.component && message.componentStatus !== 'submitted' && (
+        {message.component && message.componentStatus !== 'completed' && (
           <DynamicComponentRenderer
             key={`${message.id}-${JSON.stringify(message.component.props ?? {})}`}
-            request={message.component}
+            componentId={message.component.componentId}
+            configuration={message.component.props}
+            lifecycleStatus={message.componentStatus ?? 'active'}
+            onActivate={() => onComponentStatusChange(message.id, 'active')}
             onSubmit={(componentId, values) => onFormSubmit(message.id, componentId, values)}
           />
         )}
-        {message.component && message.componentStatus === 'submitted' && (
-          <div className="submitted-component"><span>✓</span> {message.component.componentId.replace(/-/g, ' ')} submitted</div>
+        {completedComponentId && (
+          <div className="submitted-component">
+            <span>✓</span>
+            {completedComponentId.replace(/-/g, ' ')} submitted
+            <button type="button" className="component-edit-button" onClick={() => onEditComponent(completedComponentId)}>
+              Edit configuration
+            </button>
+          </div>
         )}
       </div>
     </article>

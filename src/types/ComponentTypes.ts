@@ -7,6 +7,8 @@ export type ComponentId =
   | 'google-sheets-connection'
   | 'sheets-destination';
 
+export type ComponentLifecycleStatus = 'requested' | 'active' | 'completed' | 'needs_update';
+
 export type ComponentFormValues = Record<string, string>;
 
 export interface CatalogFormInitialValues extends Record<string, unknown> {
@@ -15,6 +17,7 @@ export interface CatalogFormInitialValues extends Record<string, unknown> {
   authMethod?: string;
   token?: string;
   repository?: string;
+  issueState?: string;
   state?: string;
   labels?: string;
   assignee?: string;
@@ -32,11 +35,12 @@ export interface CatalogFormProps {
 }
 
 export interface ComponentMetadata {
-  id: ComponentId;
+  componentId: ComponentId;
   name: string;
   description: string;
   category: ComponentCategory;
   requiredFields: string[];
+  optionalFields: string[];
   componentType: 'form';
   component: ComponentType<CatalogFormProps>;
 }

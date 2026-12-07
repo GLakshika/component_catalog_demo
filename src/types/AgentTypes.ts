@@ -1,4 +1,8 @@
-import type { ComponentFormValues, ComponentId } from './ComponentTypes';
+import type {
+  ComponentFormValues,
+  ComponentId,
+  ComponentLifecycleStatus,
+} from './ComponentTypes';
 
 export interface GitHubConnectionConfiguration {
   connectionName: string;
@@ -54,6 +58,8 @@ export interface IntegrationContext {
     connection?: GoogleConnectionConfiguration;
     spreadsheet?: string;
     worksheet?: string;
+    range?: string;
+    writeMode?: SheetsDestinationConfiguration['writeMode'];
   };
 }
 
@@ -70,6 +76,7 @@ export interface AgentComponentRequest {
 export interface AgentResponse {
   message: string;
   component?: AgentComponentRequest;
+  componentStatus?: ComponentLifecycleStatus;
   conversationComplete: boolean;
 }
 
@@ -89,6 +96,6 @@ export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
   component?: AgentComponentRequest;
-  componentStatus?: 'pending' | 'submitted';
+  componentStatus?: ComponentLifecycleStatus;
   conversationComplete?: boolean;
 }
