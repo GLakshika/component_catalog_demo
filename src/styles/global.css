@@ -361,7 +361,7 @@ h1 { margin: 11px 0 7px; color: #24283a; font: 700 27px/1.2 'Manrope', sans-seri
 .suggestion-list button:hover { border-color: #b7dec8; color: #176f49; }
 .suggestion-list button span { color: #438d64; }
 
-.new-chat-button { font-size: 13px; }
+.new-chat-button { font-size: 14px; }
 .sidebar-section-label,
 .agent-mode-card div > span,
 .thread-date,
@@ -372,16 +372,16 @@ h1 { margin: 11px 0 7px; color: #24283a; font: 700 27px/1.2 'Manrope', sans-seri
 .topbar-subtitle,
 .message-byline strong,
 .typing-content > strong,
-.agent-status { font-size: 12px; }
+.agent-status { font-size: 14px; }
 .sidebar-workspace small { font-size: 12px; }
-.topbar-title { font-size: 13px; }
-.message-avatar { font-size: 12px; }
+.topbar-title { font-size: 14px; }
+.message-avatar { font-size: 14px; }
 .message-text,
-.chat-input { font-size: 14px; }
-.suggestion-list button { font-size: 12px; }
+.chat-input { font-size: 16px; }
+.suggestion-list button { font-size: 14px; }
 .suggestion-list button span { font-size: 12px; }
 
-.dynamic-component-heading strong { font-size: 13px; }
+.dynamic-component-heading strong { font-size: 15px; }
 .conversation-sidebar .profile-copy small { font-size: 12px; }
 .dynamic-component-mark,
 .dynamic-component .section-index,
@@ -404,20 +404,30 @@ h1 { margin: 11px 0 7px; color: #24283a; font: 700 27px/1.2 'Manrope', sans-seri
 .chat-error { font-size: 12px; }
 .dynamic-component .text-input { min-height: 39px; }
 .dynamic-component .button { min-height: 39px; }
-.dynamic-component .field-label { font-size: 12px; }
+.dynamic-component .form-section-heading h3,
+.dynamic-component .field-label,
+.dynamic-component .text-input,
+.dynamic-component .button,
+.dynamic-component .connection-status,
+.dynamic-component .connection-status strong,
+.dynamic-component .feedback-icon,
+.component-render-error,
+.submitted-component,
+.completion-note,
+.chat-error { font-size: 14px; }
 
-.field-label { font-size: 12px; }
+.field-label { font-size: 14px; }
 .field-description,
 .field-error,
 .form-action-note { font-size: 12px; }
-.text-input { font-size: 12px; }
+.text-input { font-size: 14px; }
 .button,
-.form-feedback { font-size: 12px; }
-.form-section-heading h3 { font-size: 13px; }
+.form-feedback { font-size: 14px; }
+.form-section-heading h3 { font-size: 15px; }
 .form-section-heading p { font-size: 12px; }
 
 @media (max-width: 480px) {
-  .topbar-title { font-size: 12px; }
-  .agent-status { font-size: 12px; }
-  .suggestion-list button { font-size: 12px; }
+  .topbar-title { font-size: 14px; }
+  .agent-status { font-size: 14px; }
+  .suggestion-list button { font-size: 14px; }
 }

@@ -19,6 +19,10 @@ export function GitHubIssues({ initialValues, onSubmit }: CatalogFormProps) {
   const [assignee, setAssignee] = useState(initialValues?.assignee ?? '');
   const [limit, setLimit] = useState(initialValues?.limit ?? '100');
   const [error, setError] = useState('');
+  const repositoryOptions = initialValues?.repository
+    && !repositories.some((item) => item.value === initialValues.repository)
+    ? [{ value: initialValues.repository, label: `${initialValues.repository} (from conversation)` }, ...repositories]
+    : repositories;
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -45,7 +49,7 @@ export function GitHubIssues({ initialValues, onSubmit }: CatalogFormProps) {
         <SelectField
           label="GitHub repository"
           name="repository"
-          options={repositories}
+          options={repositoryOptions}
           value={repository}
           onChange={(event) => setRepository(event.target.value)}
           required

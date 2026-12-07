@@ -9,7 +9,7 @@ export type ComponentId =
 
 export type ComponentFormValues = Record<string, string>;
 
-export interface CatalogFormInitialValues {
+export interface CatalogFormInitialValues extends Record<string, unknown> {
   connectionName?: string;
   account?: string;
   authMethod?: string;

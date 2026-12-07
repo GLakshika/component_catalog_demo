@@ -26,6 +26,7 @@ export function ChatMessage({ message, onFormSubmit }: ChatMessageProps) {
         )}
         {message.component && message.componentStatus !== 'submitted' && (
           <DynamicComponentRenderer
+            key={`${message.id}-${JSON.stringify(message.component.props ?? {})}`}
             request={message.component}
             onSubmit={(componentId, values) => onFormSubmit(message.id, componentId, values)}
           />

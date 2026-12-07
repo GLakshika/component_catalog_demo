@@ -17,6 +17,13 @@ export function SheetsDestination({ initialValues, onSubmit }: CatalogFormProps)
   const [range, setRange] = useState(initialValues?.range ?? '');
   const [writeMode, setWriteMode] = useState(initialValues?.writeMode ?? 'append');
   const [error, setError] = useState('');
+  const spreadsheetOptions = initialValues?.spreadsheet
+    && !spreadsheets.some((item) => item.value === initialValues.spreadsheet)
+    ? [
+      { value: initialValues.spreadsheet, label: `${initialValues.spreadsheet} (from conversation)` },
+      ...spreadsheets,
+    ]
+    : spreadsheets;
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -51,7 +58,7 @@ export function SheetsDestination({ initialValues, onSubmit }: CatalogFormProps)
         <SelectField
           label="Google spreadsheet"
           name="spreadsheet"
-          options={[{ value: '', label: 'Choose a spreadsheet' }, ...spreadsheets]}
+          options={[{ value: '', label: 'Choose a spreadsheet' }, ...spreadsheetOptions]}
           value={spreadsheet}
           onChange={(event) => setSpreadsheet(event.target.value)}
           required
