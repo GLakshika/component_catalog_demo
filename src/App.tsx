@@ -1,9 +1,9 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChatComposer } from './components/chat/ChatComposer';
 import { ChatMessage } from './components/chat/ChatMessage';
 import { WorkflowProgress } from './components/workflow/WorkflowProgress';
 import { githubIssueSourceFields, suggestedGithubIssueMappings } from './data/mockData';
-import { requestAgent } from './services/agentApiClient';
+import { getAgentProvider, requestAgent } from './services/agentApiClient';
 import {
   getConfigurationsFromIntegrationContext,
   mergeConfigurationsIntoIntegrationContext,
@@ -15,6 +15,7 @@ import {
 } from './services/workflowSimulation';
 import type {
   AgentContext,
+  AgentProviderName,
   AgentRequest,
   ChatMessage as ChatMessageData,
   ConversationTurn,
@@ -321,9 +322,25 @@ export default function App() {
   const [workflowState, setWorkflowState] = useState<IntegrationWorkflowState>({ steps: [], complete: false });
   const [isLoading, setIsLoading] = useState(false);
   const [agentError, setAgentError] = useState('');
+  const [configuredAgentProvider, setConfiguredAgentProvider] = useState<AgentProviderName | 'unknown' | 'unavailable'>('unknown');
+  const [lastResponseProvider, setLastResponseProvider] = useState<AgentProviderName>();
   const submissionInFlightRef = useRef(false);
   const messageEndRef = useRef<HTMLDivElement>(null);
   const configurations = getConfigurationsFromIntegrationContext(integrationContext);
+
+  useEffect(() => {
+    let active = true;
+    void getAgentProvider()
+      .then((provider) => {
+        if (active) setConfiguredAgentProvider(provider);
+      })
+      .catch(() => {
+        if (active) setConfiguredAgentProvider('unavailable');
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   function scrollToLatestMessage() {
     requestAnimationFrame(() => messageEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }));
@@ -334,6 +351,7 @@ export default function App() {
     setAgentError('');
     try {
       const response = await requestAgent(context);
+      setLastResponseProvider(response.provider);
       if (response.conversationState) setIntegrationContext(response.conversationState);
       if (response.workflow) setWorkflowState(response.workflow);
       const executionStep = response.workflow?.steps.find((step) => step.componentId === 'workflow-execution');
@@ -381,6 +399,7 @@ export default function App() {
             ? response.componentStatus ?? 'pending'
             : undefined,
           conversationComplete: response.conversationComplete,
+          agentProvider: response.provider,
         },
       ]);
     } catch (error) {
@@ -561,6 +580,22 @@ export default function App() {
   }
 
   const showSuggestions = messages.length === 1;
+  const displayedProvider = lastResponseProvider ?? configuredAgentProvider;
+  const providerFallback = configuredAgentProvider === 'gemini' && lastResponseProvider === 'mock';
+  const providerLabel = displayedProvider === 'gemini'
+    ? 'Gemini agent'
+    : displayedProvider === 'mock'
+      ? providerFallback ? 'Mock fallback' : 'Local mock agent'
+      : displayedProvider === 'unavailable'
+        ? 'Agent unavailable'
+        : 'Checking agent';
+  const providerDescription = configuredAgentProvider === 'gemini'
+    ? providerFallback ? 'Gemini configured · mock fallback used' : 'Gemini provider configured'
+    : configuredAgentProvider === 'mock'
+      ? 'Local rules-based provider'
+      : configuredAgentProvider === 'unavailable'
+        ? 'Runtime provider could not be reached'
+        : 'Checking server configuration';
 
   return (
     <div className="conversation-app">
@@ -580,7 +615,7 @@ export default function App() {
         <div className="sidebar-spacer" />
         <div className="agent-mode-card">
           <span className="mode-indicator" />
-          <div><strong>Local mock agent</strong><span>LLM not configured</span></div>
+          <div><strong>{providerLabel}</strong><span>{providerDescription}</span></div>
         </div>
         <div className="profile">
           <span className="avatar">L</span>
@@ -592,7 +627,7 @@ export default function App() {
       <main className="conversation-main">
         <header className="conversation-topbar">
           <div><span className="topbar-title">Integration assistant</span><span className="topbar-divider">/</span><span className="topbar-subtitle">New conversation</span></div>
-          <div className="agent-status"><span /> Rule-based mock <span className="status-caret" aria-hidden="true">⌄</span></div>
+          <div className="agent-status"><span /> {providerLabel} <span className="status-caret" aria-hidden="true">⌄</span></div>
         </header>
 
         <section className="conversation-stage" aria-label="Conversation">
@@ -633,7 +668,11 @@ export default function App() {
             )}
             <ChatComposer disabled={isLoading} onSend={sendMessage} />
             <p className="composer-disclaimer">
-              Local mock only. No AI model, API, OAuth flow, or integration is contacted.
+              {configuredAgentProvider === 'gemini'
+                ? 'Gemini may process conversation text. No GitHub or Google Sheets integration is contacted.'
+                : configuredAgentProvider === 'mock'
+                  ? 'Local mock only. No AI model, API, OAuth flow, or integration is contacted.'
+                  : 'Agent runtime status is unavailable. No GitHub or Google Sheets integration is contacted.'}
             </p>
           </div>
         </section>

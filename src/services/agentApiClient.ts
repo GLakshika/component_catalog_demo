@@ -1,4 +1,8 @@
-import type { AgentApiResponse, AgentRequest } from '../types/AgentTypes';
+import type {
+  AgentApiResponse,
+  AgentProviderName,
+  AgentRequest,
+} from '../types/AgentTypes';
 
 const registeredComponentIds = new Set([
   'github-connection',
@@ -17,6 +21,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isAgentResponse(value: unknown): value is AgentApiResponse {
   if (!isRecord(value)
     || typeof value.message !== 'string'
+    || (value.provider !== 'mock' && value.provider !== 'gemini')
     || typeof value.conversationComplete !== 'boolean'
     || !isRecord(value.conversationState)
     || !isRecord(value.conversationState.github)
@@ -36,6 +41,30 @@ function isAgentResponse(value: unknown): value is AgentApiResponse {
     && registeredComponentIds.has(value.component.componentId)
     && (value.component.props === undefined || isRecord(value.component.props))
   );
+}
+
+function isAgentProviderName(value: unknown): value is AgentProviderName {
+  return value === 'mock' || value === 'gemini';
+}
+
+export async function getAgentProvider(): Promise<AgentProviderName> {
+  const response = await fetch('/api/agent/status', { headers: { Accept: 'application/json' } });
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new Error(`The agent status API returned an invalid response (HTTP ${response.status}).`);
+  }
+  if (!response.ok) {
+    const message = isRecord(payload) && typeof payload.error === 'string'
+      ? payload.error
+      : `The agent status request failed (HTTP ${response.status}).`;
+    throw new Error(message);
+  }
+  if (!isRecord(payload) || !isAgentProviderName(payload.provider)) {
+    throw new Error('The agent status API returned an invalid provider.');
+  }
+  return payload.provider;
 }
 
 function redactGitHubToken(request: AgentRequest): AgentRequest {
