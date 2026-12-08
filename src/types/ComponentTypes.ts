@@ -118,12 +118,14 @@ export interface CatalogFormInitialValues extends Record<string, unknown> {
   range?: string;
   writeMode?: string;
   fieldMappings?: GoogleSheetsFieldMapping[];
+  suggestedFieldMappings?: GoogleSheetsFieldMapping[];
   workflowReview?: WorkflowReviewData;
   workflowExecution?: WorkflowExecutionData;
 }
 
 export interface CatalogFormProps {
   initialValues?: CatalogFormInitialValues;
+  highlightedFields?: string[];
   onSubmit: (values: ComponentFormValues) => void;
   onEdit?: (componentId: ComponentId) => void;
 }
@@ -135,6 +137,8 @@ export interface ComponentMetadataBase {
   category: ComponentCategory;
   requiredFields: string[];
   optionalFields: string[];
+  supportedIntents: string[];
+  outputConfiguration: string[];
   dependsOn: ComponentId[];
   componentType: 'form';
 }

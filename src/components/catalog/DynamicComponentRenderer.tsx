@@ -165,8 +165,12 @@ function getSafeInitialValues(configuration?: Record<string, unknown>): CatalogF
       };
       continue;
     }
-    if (key === 'fieldMappings' && Array.isArray(value) && value.every(isGoogleSheetsFieldMapping)) {
-      values.fieldMappings = value.map((mapping) => ({ ...mapping }));
+    if (
+      (key === 'fieldMappings' || key === 'suggestedFieldMappings')
+      && Array.isArray(value)
+      && value.every(isGoogleSheetsFieldMapping)
+    ) {
+      values[key] = value.map((mapping) => ({ ...mapping }));
       continue;
     }
     if (initialValueFields.includes(key as keyof CatalogFormInitialValues) && typeof value === 'string') {
@@ -191,6 +195,7 @@ interface DynamicComponentRendererProps {
   componentId: ComponentId;
   configuration?: Record<string, unknown>;
   lifecycleStatus: ComponentLifecycleStatus;
+  highlightedFields?: string[];
   onActivate: () => void;
   onSubmit: (componentId: ComponentId, values: ComponentFormValues) => void;
   onEditComponent: (componentId: ComponentId) => void;
@@ -200,6 +205,7 @@ export function DynamicComponentRenderer({
   componentId,
   configuration,
   lifecycleStatus,
+  highlightedFields,
   onActivate,
   onSubmit,
   onEditComponent,
@@ -231,6 +237,7 @@ export function DynamicComponentRenderer({
       </div>
       <Component
         initialValues={getSafeInitialValues(configuration)}
+        highlightedFields={highlightedFields}
         onSubmit={(values) => onSubmit(definition.componentId, values)}
         onEdit={onEditComponent}
       />
