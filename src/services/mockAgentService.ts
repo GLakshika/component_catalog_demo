@@ -1,25 +1,29 @@
-import { issueLabels, repositories, spreadsheets } from '../data/mockData';
+import { githubIssueSourceFields, issueLabels, repositories, spreadsheets } from '../data/mockData.ts';
+import { getComponentMetadataById } from '../registry/componentMetadata.ts';
+import { getWorkflowExecutionData } from './workflowSimulation.ts';
 import type {
   AgentContext,
   AgentResponse,
   ConversationTurn,
   IntegrationContext,
   IntegrationConfigurationState,
-} from '../types/AgentTypes';
-import type { CatalogFormInitialValues, ComponentId } from '../types/ComponentTypes';
-
-const prerequisites: Record<ComponentId, ComponentId[]> = {
-  'github-connection': [],
-  'github-issues': ['github-connection'],
-  'google-sheets-connection': [],
-  'sheets-destination': ['google-sheets-connection'],
-};
+  IntegrationWorkflowState,
+} from '../types/AgentTypes.ts';
+import type {
+  CatalogFormInitialValues,
+  ComponentId,
+  ComponentLifecycleStatus,
+  WorkflowReviewData,
+} from '../types/ComponentTypes.ts';
 
 const promptForComponent: Record<ComponentId, string> = {
   'github-connection': 'Let’s configure a GitHub connection for the repositories you want to use.',
   'github-issues': 'Let’s choose the repository and issue filters to retrieve.',
   'google-sheets-connection': 'Let’s configure a Google Sheets connection for the destination.',
   'sheets-destination': 'Let’s choose the spreadsheet and worksheet that should receive the issues.',
+  'sheets-field-mapping': 'Let’s map the GitHub issue fields to Google Sheets columns.',
+  'workflow-review': 'Review the configuration and confirm it is ready for execution.',
+  'workflow-execution': 'Run a local simulation of issue retrieval and the prepared Sheets rows.',
 };
 
 const componentNames: Record<ComponentId, string> = {
@@ -27,6 +31,9 @@ const componentNames: Record<ComponentId, string> = {
   'github-issues': 'GitHub issue filters',
   'google-sheets-connection': 'Google Sheets connection',
   'sheets-destination': 'Sheets destination',
+  'sheets-field-mapping': 'Sheets field mappings',
+  'workflow-review': 'workflow review',
+  'workflow-execution': 'workflow simulation',
 };
 
 function getUserTurns(history: ConversationTurn[]) {
@@ -67,7 +74,7 @@ function extractConversationIntent(text: string) {
     || normalizedText.includes(item.label.toLowerCase())
   ));
   const repositoryMatch = text.match(
-    /\b(?:my|the|use|from|in)?\s*(?:github\s+)?(?:repository|repo)\s*(?:is|called|named|:|=)\s*["'`]?([a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?(?:\/[a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?)?)/i,
+    /\b(?:my|the|use|from|in)?\s*(?:github\s+)?(?:repositories|repository|repos|repo)\s*(?:is|are|called|named|to|as|:|=)\s*["'`]?([a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?(?:\/[a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?)?)/i,
   );
   const repositoryAfterUse = text.match(
     /\buse\s+["'`]?([a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?(?:\/[a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?)?)\s+as\s+(?:my\s+)?(?:github\s+)?(?:repository|repo)\b/i,
@@ -83,19 +90,31 @@ function extractConversationIntent(text: string) {
     || /\ball\s+(?:issue\s+)?states?\b/i.test(text)) {
     result.github.issueState = 'all';
   } else {
-    const stateMatch = text.match(/\b(open|closed|all)\s+issues?\b|\bissue state\s*(?:is|:|=)?\s*(open|closed|all)\b/i);
+    const stateMatch = text.match(
+      /\bissues?\s+(?:(?:type|state)\s*)?(?:is|to|as|:|=)\s*(open|closed|all)\b/i,
+    );
+    const stateRequest = text.match(
+      /\b(?:include|select|want|need|get|fetch|retrieve|show)\s+(?:only\s+)?(open|closed|all)\s+issues?\b/i,
+    );
+    const stateBeforeIssues = text.match(/\b(open|closed|all)\s+issues?\b/i);
     const bareState = text.match(/^\s*(open|closed|all)\s*[.!]?\s*$/i);
-    const issueState = stateMatch?.[1] ?? stateMatch?.[2] ?? bareState?.[1];
+    const issueState = stateMatch?.[1] ?? stateRequest?.[1] ?? stateBeforeIssues?.[1] ?? bareState?.[1];
     if (issueState) result.github.issueState = issueState.toLowerCase() as 'open' | 'closed' | 'all';
   }
 
-  const labelsMatch = text.match(/\blabels?\s*(?:are|is|include|:|=)\s*["']?([^.!?\n]+)/i);
+  const labelsMatch = text.match(/\blabels?\s*(?:are|is|include|to|as|:|=)\s*["']?([^.!?\n]+)/i);
   if (labelsMatch) result.github.labels = labelsMatch[1].trim().replace(/["']$/, '');
-  else if (/\b(?:no labels|without labels)\b/i.test(text)) result.github.labels = '';
+  else if (/\b(?:no labels|without labels|remove labels|clear labels)\b/i.test(text)) result.github.labels = '';
 
-  const assigneeMatch = text.match(/\b(?:assigned to|assignee\s*(?:is|:|=))\s*@?([a-z0-9-]+)/i);
+  const assigneeMatch = text.match(/\b(?:assigned to|assignee\s*(?:is|to|as|:|=))\s*@?([a-z0-9-]+)/i);
   if (assigneeMatch) result.github.assignee = assigneeMatch[1];
   else if (/\b(?:unassigned|no assignee|any assignee)\b/i.test(text)) result.github.assignee = '';
+
+  const limitMatch = text.match(
+    /\b(?:maximum(?:\s+number\s+of)?(?:\s+issues?)?|max(?:\s+issues?)?|issue\s+limit|limit)\s*(?:is|to|as|:|=)?\s*(\d{1,4})\b|\bup to\s+(\d{1,4})\s+issues?\b/i,
+  );
+  const limit = limitMatch?.[1] ?? limitMatch?.[2];
+  if (limit) result.github.limit = Number(limit);
 
   const knownSpreadsheet = spreadsheets.find((item) => (
     normalizedText.includes(item.label.toLowerCase())
@@ -122,79 +141,21 @@ function extractConversationIntent(text: string) {
 
 export function updateIntegrationContext(current: IntegrationContext, text: string): IntegrationContext {
   const intent = extractConversationIntent(text);
+  const updatesConfiguration = Object.keys(intent.github).length > 0
+    || Object.keys(intent.googleSheets).length > 0;
+  const requestsRevision = /\b(change|update|edit|modify|adjust|correct|revise|replace|switch|set|remove|clear)\b/i.test(text);
+  const changesGoal = intent.goal !== undefined && intent.goal !== current.goal;
   return {
     goal: intent.goal ?? current.goal,
+    needsRevalidation: current.needsRevalidation,
+    workflowReady: updatesConfiguration || requestsRevision || changesGoal
+      ? false
+      : current.workflowReady,
+    workflowExecution: updatesConfiguration || requestsRevision || changesGoal
+      ? undefined
+      : current.workflowExecution,
     github: { ...current.github, ...intent.github },
     googleSheets: { ...current.googleSheets, ...intent.googleSheets },
-  };
-}
-
-export function mergeConfigurationsIntoIntegrationContext(
-  current: IntegrationContext,
-  configurations: IntegrationConfigurationState,
-): IntegrationContext {
-  const issues = configurations.github.issues;
-  const destination = configurations.googleSheets.destination;
-  return {
-    ...current,
-    github: {
-      ...current.github,
-      ...(configurations.github.connection ? { connection: configurations.github.connection } : {}),
-      ...(issues ? {
-        repository: issues.repository,
-        issueState: issues.state,
-        labels: issues.labels,
-        assignee: issues.assignee,
-        limit: issues.limit,
-      } : {}),
-    },
-    googleSheets: {
-      ...current.googleSheets,
-      ...(configurations.googleSheets.connection ? { connection: configurations.googleSheets.connection } : {}),
-      ...(destination ? {
-        spreadsheet: destination.spreadsheet,
-        worksheet: destination.worksheet,
-        range: destination.range,
-        writeMode: destination.writeMode,
-      } : {}),
-    },
-  };
-}
-
-export function getConfigurationsFromIntegrationContext(
-  context: IntegrationContext,
-): IntegrationConfigurationState {
-  const { repository, issueState, labels, assignee, limit } = context.github;
-  const destination = context.googleSheets;
-  const issues = repository !== undefined && issueState !== undefined && limit !== undefined
-    ? {
-      repository,
-      state: issueState,
-      labels: labels ?? '',
-      assignee: assignee ?? '',
-      limit,
-    }
-    : undefined;
-  const sheetsDestination = destination.spreadsheet !== undefined
-    && destination.worksheet !== undefined
-    && destination.writeMode !== undefined
-    ? {
-      spreadsheet: destination.spreadsheet,
-      worksheet: destination.worksheet,
-      range: destination.range ?? '',
-      writeMode: destination.writeMode,
-    }
-    : undefined;
-
-  return {
-    github: {
-      ...(context.github.connection ? { connection: context.github.connection } : {}),
-      ...(issues ? { issues } : {}),
-    },
-    googleSheets: {
-      ...(context.googleSheets.connection ? { connection: context.googleSheets.connection } : {}),
-      ...(sheetsDestination ? { destination: sheetsDestination } : {}),
-    },
   };
 }
 
@@ -241,7 +202,9 @@ function getRequestedComponents(context: AgentContext): ComponentId[] {
   }
   if (requestsSheetsConnection) {
     requested.push('google-sheets-connection');
-    if (requestsSheetsDestination) requested.push('sheets-destination');
+    if (requestsSheetsDestination) {
+      requested.push('sheets-destination', 'sheets-field-mapping', 'workflow-review', 'workflow-execution');
+    }
   }
 
   if (requested.length === 0) return [];
@@ -263,7 +226,8 @@ function getRequestedComponents(context: AgentContext): ComponentId[] {
 function getDependencyOrderedRequirements(requested: ComponentId[]): ComponentId[] {
   const ordered: ComponentId[] = [];
   const addWithPrerequisites = (componentId: ComponentId) => {
-    prerequisites[componentId].forEach(addWithPrerequisites);
+    const dependencies = getComponentMetadataById(componentId)?.dependsOn ?? [];
+    dependencies.forEach(addWithPrerequisites);
     if (!ordered.includes(componentId)) ordered.push(componentId);
   };
 
@@ -280,6 +244,9 @@ function getConfiguration(
     case 'github-issues': return configurations.github.issues;
     case 'google-sheets-connection': return configurations.googleSheets.connection;
     case 'sheets-destination': return configurations.googleSheets.destination;
+    case 'sheets-field-mapping': return configurations.googleSheets.fieldMapping;
+    case 'workflow-review': return configurations.workflowReview;
+    case 'workflow-execution': return configurations.workflowExecution;
   }
 }
 
@@ -292,8 +259,17 @@ function getMissingRequiredFields(
     return {
       'github-connection': ['Connection name', 'GitHub account', 'Authentication method', 'Personal access token'],
       'github-issues': ['Repository', 'Issue state', 'Maximum issues'],
-      'google-sheets-connection': ['Connection name', 'Google account email', 'Authentication method'],
+      'google-sheets-connection': [
+        'Connection name',
+        'Google account',
+        'Authentication method',
+        'Spreadsheet',
+        'Sheet name',
+      ],
       'sheets-destination': ['Spreadsheet', 'Worksheet name', 'Write behavior'],
+      'sheets-field-mapping': ['Field mappings'],
+      'workflow-review': ['Confirm workflow'],
+      'workflow-execution': ['Run simulation'],
     }[componentId];
   }
 
@@ -326,6 +302,8 @@ function getMissingRequiredFields(
         ...(!values.connectionName.trim() ? ['Connection name'] : []),
         ...(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email) ? ['Google account email'] : []),
         ...(!['oauth', 'service-account'].includes(values.authMethod) ? ['Authentication method'] : []),
+        ...(!values.spreadsheet.trim() ? ['Spreadsheet'] : []),
+        ...(!values.worksheet.trim() ? ['Sheet name'] : []),
         ...(values.status !== 'mock-connected' ? ['Mock authentication status'] : []),
       ];
     }
@@ -341,7 +319,96 @@ function getMissingRequiredFields(
           : []),
       ];
     }
+    case 'sheets-field-mapping': {
+      const mappings = configurations.googleSheets.fieldMapping?.mappings ?? [];
+      const columns = mappings.map((mapping) => mapping.destinationColumn.trim().toLowerCase());
+      const sourceFields = mappings.map((mapping) => mapping.sourceField);
+      return [
+        ...(mappings.length === 0 ? ['At least one source-to-column mapping'] : []),
+        ...(mappings.some((mapping) => !githubIssueSourceFields.some((field) => field.value === mapping.sourceField))
+          ? ['Valid source fields']
+          : []),
+        ...(mappings.some((mapping) => !mapping.destinationColumn.trim()) ? ['Destination column names'] : []),
+        ...(new Set(sourceFields).size !== sourceFields.length ? ['Unique source fields'] : []),
+        ...(new Set(columns).size !== columns.length ? ['Unique destination column names'] : []),
+      ];
+    }
+    case 'workflow-review': {
+      return configurations.workflowReview?.ready ? [] : ['Confirm workflow'];
+    }
+    case 'workflow-execution': {
+      return configurations.workflowExecution?.result ? [] : ['Run simulation'];
+    }
   }
+}
+
+export function getWorkflowState(context: AgentContext): IntegrationWorkflowState {
+  const requestedComponents = getDependencyOrderedRequirements(getRequestedComponents(context));
+  const steps = requestedComponents.map((componentId) => {
+    const configuration = getConfiguration(context.configurations, componentId);
+    const missingFields = getMissingRequiredFields(componentId, context.configurations);
+    const currentStatus = context.componentStatuses?.[componentId];
+    const requiresRevalidation = context.integrationContext.needsRevalidation?.includes(componentId) ?? false;
+    let status: ComponentLifecycleStatus;
+
+    if (requiresRevalidation || currentStatus === 'needs_update' || (currentStatus === 'completed' && missingFields.length > 0)) {
+      status = 'needs_update';
+    } else if (currentStatus === 'active' || currentStatus === 'pending') {
+      status = currentStatus;
+    } else if (missingFields.length === 0) {
+      status = 'completed';
+    } else {
+      status = 'pending';
+    }
+
+    return {
+      componentId,
+      status,
+      dependsOn: getComponentMetadataById(componentId)?.dependsOn ?? [],
+      missingInformation: missingFields,
+      ...(configuration ? { configuration } : {}),
+    };
+  });
+
+  return {
+    goal: context.integrationContext.goal,
+    steps,
+    complete: steps.length > 0 && steps.every((step) => step.status === 'completed'),
+    readyForExecution: context.integrationContext.workflowReady ?? false,
+    simulationCompleted: Boolean(context.integrationContext.workflowExecution),
+  };
+}
+
+function getWorkflowReviewData(context: AgentContext): WorkflowReviewData {
+  const configurations = context.configurations;
+  const workflow = getWorkflowState(context);
+  const requiredSteps = workflow.steps.filter((step) => (
+    step.componentId !== 'workflow-review' && step.componentId !== 'workflow-execution'
+  ));
+  const missingInformation = requiredSteps.flatMap((step) => {
+    if (step.status === 'completed') return [];
+    const fields = step.missingInformation.length > 0 ? step.missingInformation : ['Needs review'];
+    return fields.map((field) => `${componentNames[step.componentId]}: ${field}`);
+  });
+  const issues = configurations.github.issues;
+  const destination = configurations.googleSheets.destination;
+  return {
+    githubAccount: configurations.github.connection?.account,
+    repository: issues?.repository,
+    issueState: issues?.state,
+    labels: issues?.labels,
+    assignee: issues?.assignee,
+    limit: issues?.limit,
+    googleAccount: configurations.googleSheets.connection?.email,
+    spreadsheet: destination?.spreadsheet,
+    worksheet: destination?.worksheet,
+    writeMode: destination?.writeMode,
+    range: destination?.range,
+    fieldMappings: configurations.googleSheets.fieldMapping?.mappings ?? [],
+    missingInformation,
+    requiredComponentsComplete: requiredSteps.length > 0
+      && requiredSteps.every((step) => step.status === 'completed'),
+  };
 }
 
 function getSavedValues(
@@ -365,6 +432,12 @@ function getSavedValues(
       const values = configurations.googleSheets.destination;
       return values ? { ...values } : {};
     }
+    case 'sheets-field-mapping': {
+      const values = configurations.googleSheets.fieldMapping;
+      return values ? { fieldMappings: values.mappings } : {};
+    }
+    case 'workflow-review': return {};
+    case 'workflow-execution': return {};
   }
 }
 
@@ -410,8 +483,11 @@ function getConversationPrefills(
     case 'google-sheets-connection': {
       const emailMatch = text.match(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i);
       const nameMatch = text.match(/connection name\s*(?:is|:|=)\s*["']?([^"'\n,.!?]+)/i);
+      const intent = extractConversationIntent(text);
       if (emailMatch) values.email = emailMatch[0];
       if (nameMatch) values.connectionName = nameMatch[1].trim();
+      if (intent.googleSheets.spreadsheet) values.spreadsheet = intent.googleSheets.spreadsheet;
+      if (intent.googleSheets.worksheet) values.worksheet = intent.googleSheets.worksheet;
       break;
     }
     case 'sheets-destination': {
@@ -434,6 +510,18 @@ function getConversationPrefills(
 }
 
 function getComponentPrefills(componentId: ComponentId, context: AgentContext): CatalogFormInitialValues {
+  if (componentId === 'workflow-review') {
+    return { workflowReview: getWorkflowReviewData(context) };
+  }
+  if (componentId === 'workflow-execution') {
+    return {
+      workflowExecution: getWorkflowExecutionData(
+        context.configurations,
+        context.integrationContext.workflowReady ?? false,
+        context.integrationContext.workflowExecution,
+      ),
+    };
+  }
   const priorConversationValues = getConversationPrefills(componentId, context.history);
   const savedConfiguration = getSavedValues(componentId, context.configurations);
   const integrationContextValues: Partial<CatalogFormInitialValues> = componentId === 'github-issues'
@@ -446,13 +534,20 @@ function getComponentPrefills(componentId: ComponentId, context: AgentContext): 
         ? undefined
         : String(context.integrationContext.github.limit),
     }
-    : componentId === 'sheets-destination'
+    : componentId === 'google-sheets-connection'
+      ? {
+        spreadsheet: context.integrationContext.googleSheets.spreadsheet,
+        worksheet: context.integrationContext.googleSheets.worksheet,
+      }
+      : componentId === 'sheets-destination'
       ? {
         spreadsheet: context.integrationContext.googleSheets.spreadsheet,
         worksheet: context.integrationContext.googleSheets.worksheet,
         range: context.integrationContext.googleSheets.range,
         writeMode: context.integrationContext.googleSheets.writeMode,
       }
+      : componentId === 'sheets-field-mapping'
+        ? { fieldMappings: context.integrationContext.googleSheets.fieldMappings }
       : {};
 
   const prefills = {
@@ -469,19 +564,26 @@ function getComponentPrefills(componentId: ComponentId, context: AgentContext): 
 }
 
 function getCorrectionTarget(text: string): ComponentId | undefined {
-  const explicitChange = /\b(change|update|edit|correct|revise|replace|switch)\b/i.test(text);
+  const explicitChange = /\b(change|update|edit|modify|adjust|correct|revise|replace|switch|set|remove|clear)\b/i.test(text);
+  if (/\b(?:run|rerun|repeat|start)\b.*\bsimulation\b/i.test(text)) return 'workflow-execution';
+  if (explicitChange && /\bworkflow\s+review\b/i.test(text)) return 'workflow-review';
   const explicitRevision = /\bactually\b/i.test(text)
-    && /\b(use|make|set|instead)\b/i.test(text);
-  if (!explicitChange && !explicitRevision) {
+    && /\b(use|make|set|instead)\b/i.test(text)
+    || /\b(?:instead of|rather than)\b/i.test(text);
+  const directIssueStateRequest = /\b(?:include|select|want|need|get|fetch|retrieve|show)\s+(?:only\s+)?(?:open|closed|all)\s+issues?\b/i.test(text);
+  if (!explicitChange && !explicitRevision && !directIssueStateRequest) {
     return undefined;
   }
   if (repositories.some((item) => text.toLowerCase().includes(item.value.toLowerCase()))) {
     return 'github-issues';
   }
+  if (/\b(field|column)\s*mappings?\b|\bmappings?\b/i.test(text)) {
+    return 'sheets-field-mapping';
+  }
   if (spreadsheets.some((item) => text.toLowerCase().includes(item.label.toLowerCase()))) {
     return 'sheets-destination';
   }
-  if (/\b(repository|repo|issue filters?|issue state|labels?|assignee|maximum issues|issue limit)\b/i.test(text)) {
+  if (/\b(?:issues?|repositories|repository|repos|repo|issue filters?|issue state|issue type|labels?|assignee|(?:maximum|max)(?:\s+number\s+of)?\s+issues?|issue limit)\b/i.test(text)) {
     return 'github-issues';
   }
   if (/\b(spreadsheet|worksheet|tab|destination|range|append|existing rows)\b/i.test(text)) {
@@ -578,10 +680,20 @@ function getSubmissionAcknowledgement(context: AgentContext): string | undefined
       return `Got it! I’ll retrieve ${stateLabel} issues from ${repository}.`;
     }
   }
+  if (submission.componentId === 'sheets-field-mapping') {
+    return 'Got it! I’ve saved the GitHub issue field mappings for the selected Google Sheets destination.';
+  }
   return `Thanks, your ${componentNames[submission.componentId]} settings are saved in this local preview.`;
 }
 
 function getCompletionMessage(context: AgentContext): string {
+  const simulation = context.integrationContext.workflowExecution;
+  if (simulation) {
+    return `Simulation completed: retrieved ${simulation.issueCount} simulated issues and prepared ${simulation.rowCount} Google Sheets rows. No data was transferred. You can run the simulation again.`;
+  }
+  if (context.integrationContext.workflowReady) {
+    return 'Your workflow configuration is confirmed and ready for execution. No issues were transferred, and no integration was executed.';
+  }
   const acknowledgement = getSubmissionAcknowledgement(context);
   const confirmation = acknowledgement ? `${acknowledgement} ` : '';
   if (context.latestSubmission) {
@@ -593,13 +705,27 @@ function getCompletionMessage(context: AgentContext): string {
 function getNextStepMessage(context: AgentContext, componentId: ComponentId): string {
   const confirmation = getSubmissionAcknowledgement(context);
   const confirmationText = confirmation ? `${confirmation} ` : '';
+  const workflow = getWorkflowState(context);
+  const currentStepIndex = workflow.steps.findIndex((step) => step.componentId === componentId);
+  const completedNames = workflow.steps
+    .slice(0, currentStepIndex)
+    .filter((step) => step.status === 'completed')
+    .map((step) => componentNames[step.componentId]);
+  const completedSummary = completedNames.length > 0
+    ? `Your ${completedNames.join(' and ')} ${completedNames.length === 1 ? 'is' : 'are'} configured. `
+    : '';
   const hasPrefill = Object.keys(getComponentPrefills(componentId, context)).length > 0;
   const prefillMessage = hasPrefill ? ' I’ve filled in any details you already shared; please review them.' : '';
+  const revalidationMessage = context.integrationContext.needsRevalidation?.includes(componentId)
+    ? componentId === 'sheets-field-mapping'
+      ? ' The spreadsheet destination changed, so please review these mappings.'
+      : ' The related connection changed, so please review this dependent configuration.'
+    : '';
   const missing = getMissingRequiredFields(componentId, context.configurations);
   const followup = context.latestSubmission && missing.length > 0
     ? ` I still need ${missing.join(', ')}.`
     : '';
-  return `${confirmationText}${promptForComponent[componentId]}${prefillMessage}${followup}`;
+  return `${confirmationText}${completedSummary}${promptForComponent[componentId]}${revalidationMessage}${prefillMessage}${followup}`;
 }
 
 function getMissingFieldsMessage(componentId: ComponentId, context: AgentContext): string {
@@ -616,6 +742,9 @@ function getIntentConfirmation(context: AgentContext, text: string): string | un
       ? 'both open and closed'
       : `only ${intent.github.issueState}`;
     confirmations.push(`I’ll retrieve ${state} issues`);
+  }
+  if (intent.github.limit !== undefined) {
+    confirmations.push(`I’ll retrieve up to ${intent.github.limit} issues`);
   }
   if (intent.github.labels !== undefined) {
     confirmations.push(intent.github.labels ? `I’ll filter by ${intent.github.labels}` : 'I won’t filter by labels');
@@ -644,10 +773,7 @@ function isPrefillReply(context: AgentContext, text: string) {
   ));
 }
 
-/**
- * Local rules-based preview only. Replace this service with an LLM-backed API
- * adapter when one is configured; no model is called from this application.
- */
+/** Local rules-based planner used by the mock provider; no model is called. */
 export async function respondToConversation(context: AgentContext): Promise<AgentResponse> {
   await new Promise((resolve) => setTimeout(resolve, 350));
 
@@ -672,24 +798,21 @@ export async function respondToConversation(context: AgentContext): Promise<Agen
     }
   }
 
-  const requested = getRequestedComponents(context);
-  if (requested.length === 0) {
+  const workflow = getWorkflowState(context);
+  if (workflow.steps.length === 0) {
     return { message: getClarifyingResponse(context), conversationComplete: false };
   }
 
-  const requirements = getDependencyOrderedRequirements(requested);
-  const nextComponent = requirements.find((componentId) => {
-    if (getMissingRequiredFields(componentId, context.configurations).length === 0) return false;
-    return prerequisites[componentId].every((prerequisite) => (
-      getMissingRequiredFields(prerequisite, context.configurations).length === 0
-    ));
-  });
+  const nextStep = workflow.steps.find((step) => (
+    step.status !== 'completed'
+    && step.dependsOn.every((dependency) => (
+      workflow.steps.find((candidate) => candidate.componentId === dependency)?.status === 'completed'
+    ))
+  ));
+  const nextComponent = nextStep?.componentId;
 
   if (!nextComponent) {
-    const allConfigured = requirements.every((componentId) => (
-      getMissingRequiredFields(componentId, context.configurations).length === 0
-    ));
-    if (allConfigured) {
+    if (workflow.complete) {
       return { message: getCompletionMessage(context), conversationComplete: true };
     }
     return { message: getClarifyingResponse(context), conversationComplete: false };
@@ -724,6 +847,7 @@ export async function respondToConversation(context: AgentContext): Promise<Agen
       componentId: nextComponent,
       props: getComponentPrefills(nextComponent, context),
     },
+    ...(nextStep?.status === 'needs_update' ? { componentStatus: 'needs_update' as const } : {}),
     conversationComplete: false,
   };
 }

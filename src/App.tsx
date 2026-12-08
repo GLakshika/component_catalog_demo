@@ -1,23 +1,34 @@
 import { useRef, useState } from 'react';
 import { ChatComposer } from './components/chat/ChatComposer';
 import { ChatMessage } from './components/chat/ChatMessage';
+import { WorkflowProgress } from './components/workflow/WorkflowProgress';
+import { githubIssueSourceFields } from './data/mockData';
+import { requestAgent } from './services/agentApiClient';
 import {
   getConfigurationsFromIntegrationContext,
   mergeConfigurationsIntoIntegrationContext,
-  respondToConversation,
-  updateIntegrationContext,
-} from './services/mockAgentService';
+} from './services/integrationContext';
+import {
+  getWorkflowExecutionData,
+  getWorkflowSimulationValidationErrors,
+  runWorkflowSimulation,
+} from './services/workflowSimulation';
 import type {
   AgentContext,
+  AgentRequest,
   ChatMessage as ChatMessageData,
   ConversationTurn,
   IntegrationContext,
   IntegrationConfigurationState,
+  IntegrationWorkflowState,
+  SheetsFieldMappingConfiguration,
 } from './types/AgentTypes';
 import type {
   ComponentFormValues,
   ComponentId,
   ComponentLifecycleStatus,
+  GoogleSheetsFieldMapping,
+  WorkflowSimulationResult,
 } from './types/ComponentTypes';
 
 const welcomeMessage: ChatMessageData = {
@@ -31,6 +42,16 @@ const suggestions = [
   'Set up a GitHub connection',
   'Choose a spreadsheet destination',
 ];
+
+const editPrompts: Record<ComponentId, string> = {
+  'github-connection': 'Edit the GitHub connection settings.',
+  'github-issues': 'Edit the GitHub issue filters.',
+  'google-sheets-connection': 'Edit the Google Sheets connection.',
+  'sheets-destination': 'Edit the Sheets destination.',
+  'sheets-field-mapping': 'Edit the Google Sheets field mappings.',
+  'workflow-review': 'Edit the workflow review.',
+  'workflow-execution': 'Run the simulation again.',
+};
 
 function emptyIntegrationContext(): IntegrationContext {
   return { github: {}, googleSheets: {} };
@@ -93,6 +114,7 @@ function saveConfiguration(
     }
     case 'google-sheets-connection': {
       const email = requiredValue(values, 'email');
+      const spreadsheet = requiredValue(values, 'spreadsheet');
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         throw new Error('Enter a valid Google account email address.');
       }
@@ -110,6 +132,8 @@ function saveConfiguration(
             connectionName: requiredValue(values, 'connectionName'),
             email,
             authMethod: requiredValue(values, 'authMethod'),
+            spreadsheet,
+            worksheet: requiredValue(values, 'worksheet'),
             status: 'mock-connected',
           },
         },
@@ -137,6 +161,51 @@ function saveConfiguration(
         },
       };
     }
+    case 'sheets-field-mapping': {
+      const mappingCount = Number(requiredValue(values, 'mappingCount'));
+      if (!Number.isInteger(mappingCount) || mappingCount < 1 || mappingCount > githubIssueSourceFields.length) {
+        throw new Error(`Map between 1 and ${githubIssueSourceFields.length} GitHub issue fields.`);
+      }
+
+      const mappings: GoogleSheetsFieldMapping[] = [];
+      for (let index = 0; index < mappingCount; index += 1) {
+        const sourceValue = requiredValue(values, `mapping${index}Source`);
+        const sourceField = githubIssueSourceFields.find((field) => field.value === sourceValue)?.value;
+        if (!sourceField) throw new Error('Choose a valid GitHub issue source field.');
+        mappings.push({
+          sourceField,
+          destinationColumn: requiredValue(values, `mapping${index}Destination`),
+        });
+      }
+
+      const normalizedColumns = mappings.map((mapping) => mapping.destinationColumn.toLowerCase());
+      if (new Set(normalizedColumns).size !== normalizedColumns.length) {
+        throw new Error('Destination column names must be unique.');
+      }
+      const sourceFields = mappings.map((mapping) => mapping.sourceField);
+      if (new Set(sourceFields).size !== sourceFields.length) {
+        throw new Error('Each GitHub source field can only be mapped once.');
+      }
+
+      const fieldMapping: SheetsFieldMappingConfiguration = { mappings };
+      return {
+        ...current,
+        googleSheets: {
+          ...current.googleSheets,
+          fieldMapping,
+        },
+      };
+    }
+    case 'workflow-review':
+      if (values.confirmed !== 'true') {
+        throw new Error('Confirm the workflow configuration before continuing.');
+      }
+      return {
+        ...current,
+        workflowReview: { ready: true },
+      };
+    case 'workflow-execution':
+      throw new Error('Run the simulation using the workflow execution component.');
   }
 }
 
@@ -150,6 +219,31 @@ function getPendingComponents(messages: ChatMessageData[]): ComponentId[] {
   )))];
 }
 
+function getComponentStatuses(messages: ChatMessageData[]): Partial<Record<ComponentId, ComponentLifecycleStatus>> {
+  const statuses: Partial<Record<ComponentId, ComponentLifecycleStatus>> = {};
+  messages.forEach((message) => {
+    if (message.component) {
+      statuses[message.component.componentId] = message.componentStatus ?? 'pending';
+    }
+  });
+  return statuses;
+}
+
+function createAgentContext(
+  messages: ChatMessageData[],
+  integrationContext: IntegrationContext,
+  latestSubmission?: AgentContext['latestSubmission'],
+): AgentRequest {
+  return {
+    history: toConversationHistory(messages),
+    configurations: getConfigurationsFromIntegrationContext(integrationContext),
+    integrationContext,
+    pendingComponents: getPendingComponents(messages),
+    componentStatuses: getComponentStatuses(messages),
+    ...(latestSubmission ? { latestSubmission } : {}),
+  };
+}
+
 function createMessageId() {
   return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
@@ -157,6 +251,7 @@ function createMessageId() {
 export default function App() {
   const [messages, setMessages] = useState<ChatMessageData[]>([welcomeMessage]);
   const [integrationContext, setIntegrationContext] = useState<IntegrationContext>(emptyIntegrationContext);
+  const [workflowState, setWorkflowState] = useState<IntegrationWorkflowState>({ steps: [], complete: false });
   const [isLoading, setIsLoading] = useState(false);
   const [agentError, setAgentError] = useState('');
   const submissionInFlightRef = useRef(false);
@@ -171,12 +266,34 @@ export default function App() {
     setIsLoading(true);
     setAgentError('');
     try {
-      const response = await respondToConversation(context);
+      const response = await requestAgent(context);
+      if (response.conversationState) setIntegrationContext(response.conversationState);
+      if (response.workflow) setWorkflowState(response.workflow);
+      const executionStep = response.workflow?.steps.find((step) => step.componentId === 'workflow-execution');
+      const executionData = response.conversationState
+        ? getWorkflowExecutionData(
+          getConfigurationsFromIntegrationContext(response.conversationState),
+          response.conversationState.workflowReady ?? false,
+          response.conversationState.workflowExecution,
+        )
+        : undefined;
+      const messagesWithSyncedExecution = currentMessages.map((message) => (
+        message.component?.componentId === 'workflow-execution' && executionData
+          ? {
+            ...message,
+            componentStatus: executionStep?.status ?? 'needs_update',
+            component: {
+              ...message.component,
+              props: { ...message.component.props, workflowExecution: executionData },
+            },
+          }
+          : message
+      ));
       const existingForm = response.component && [...currentMessages].reverse().find((message) => (
         message.component?.componentId === response.component?.componentId
       ));
       const messagesWithUpdatedForm = existingForm
-        ? currentMessages.map((message) => (
+        ? messagesWithSyncedExecution.map((message) => (
           message.id === existingForm.id
             ? {
               ...message,
@@ -185,7 +302,7 @@ export default function App() {
             }
             : message
         ))
-        : currentMessages;
+        : messagesWithSyncedExecution;
       setMessages([
         ...messagesWithUpdatedForm,
         {
@@ -194,7 +311,7 @@ export default function App() {
           content: response.message,
           component: existingForm ? undefined : response.component,
           componentStatus: response.component && !existingForm
-            ? response.componentStatus ?? 'requested'
+            ? response.componentStatus ?? 'pending'
             : undefined,
           conversationComplete: response.conversationComplete,
         },
@@ -207,24 +324,16 @@ export default function App() {
     }
   }
 
-  function sendMessage(text: string) {
+  function sendMessage(text: string, messageBase: ChatMessageData[] = messages) {
     if (isLoading) return;
-    const nextIntegrationContext = updateIntegrationContext(integrationContext, text);
-    const nextConfigurations = getConfigurationsFromIntegrationContext(nextIntegrationContext);
-    setIntegrationContext(nextIntegrationContext);
     const userMessage: ChatMessageData = {
       id: createMessageId(),
       role: 'user',
       content: text,
     };
-    const nextMessages = [...messages, userMessage];
+    const nextMessages = [...messageBase, userMessage];
     setMessages(nextMessages);
-    void askAgent({
-      history: toConversationHistory(nextMessages),
-      configurations: nextConfigurations,
-      integrationContext: nextIntegrationContext,
-      pendingComponents: getPendingComponents(nextMessages),
-    }, nextMessages);
+    void askAgent(createAgentContext(nextMessages, integrationContext), nextMessages);
     scrollToLatestMessage();
   }
 
@@ -241,10 +350,73 @@ export default function App() {
     if (
       !submittedMessage?.component
       || submittedMessage.component.componentId !== componentId
-      || submittedMessage.componentStatus === 'completed'
+      || (submittedMessage.componentStatus === 'completed' && componentId !== 'workflow-execution')
     ) {
       setAgentError('This form is no longer active. Reopen it before submitting changes.');
       return;
+    }
+    if (componentId === 'workflow-execution') {
+      if (values.runSimulation !== 'true') {
+        setAgentError('Choose Run Simulation to start the local preview.');
+        return;
+      }
+      const validationErrors = getWorkflowSimulationValidationErrors(
+        configurations,
+        integrationContext.workflowReady ?? false,
+      );
+      if (validationErrors.length > 0) {
+        setAgentError(validationErrors.join(' '));
+        return;
+      }
+
+      let result: WorkflowSimulationResult;
+      try {
+        result = runWorkflowSimulation(configurations, integrationContext.workflowReady ?? false);
+      } catch (error) {
+        setAgentError(error instanceof Error ? error.message : 'The workflow simulation could not run.');
+        return;
+      }
+
+      submissionInFlightRef.current = true;
+      const nextIntegrationContext = { ...integrationContext, workflowExecution: result };
+      const nextMessages = messages.map((message) => (
+        message.id === messageId && message.component
+          ? {
+            ...message,
+            componentStatus: 'completed' as const,
+            component: {
+              ...message.component,
+              props: {
+                ...message.component.props,
+                workflowExecution: getWorkflowExecutionData(
+                  configurations,
+                  nextIntegrationContext.workflowReady ?? false,
+                  result,
+                ),
+              },
+            },
+          }
+          : message
+      ));
+      setMessages(nextMessages);
+      setIntegrationContext(nextIntegrationContext);
+      void askAgent(
+        createAgentContext(nextMessages, nextIntegrationContext, { componentId, values }),
+        nextMessages,
+      ).finally(() => {
+        submissionInFlightRef.current = false;
+      });
+      scrollToLatestMessage();
+      return;
+    }
+    if (componentId === 'workflow-review') {
+      const requiredSteps = workflowState.steps.filter((step) => (
+        step.componentId !== 'workflow-review' && step.componentId !== 'workflow-execution'
+      ));
+      if (requiredSteps.length === 0 || requiredSteps.some((step) => step.status !== 'completed')) {
+        setAgentError('Complete and validate every required configuration step before confirming.');
+        return;
+      }
     }
     submissionInFlightRef.current = true;
     let nextConfigurations: IntegrationConfigurationState;
@@ -255,27 +427,36 @@ export default function App() {
       setAgentError(error instanceof Error ? error.message : 'The submitted configuration is incomplete.');
       return;
     }
-    const nextIntegrationContext = mergeConfigurationsIntoIntegrationContext(integrationContext, nextConfigurations);
+    const nextIntegrationContext = mergeConfigurationsIntoIntegrationContext(
+      integrationContext,
+      nextConfigurations,
+      componentId,
+    );
     const nextMessages = messages.map((message) => (
       message.id === messageId ? { ...message, componentStatus: 'completed' as const } : message
     ));
     setMessages(nextMessages);
     setIntegrationContext(nextIntegrationContext);
-    void askAgent({
-      history: toConversationHistory(nextMessages),
-      configurations: nextConfigurations,
-      integrationContext: nextIntegrationContext,
-      pendingComponents: getPendingComponents(nextMessages),
-      latestSubmission: { componentId, values },
-    }, nextMessages).finally(() => {
+    void askAgent(createAgentContext(nextMessages, nextIntegrationContext, { componentId, values }), nextMessages).finally(() => {
       submissionInFlightRef.current = false;
     });
     scrollToLatestMessage();
   }
 
   function updateComponentStatus(messageId: string, status: ComponentLifecycleStatus) {
+    const componentId = messages.find((message) => (
+      message.id === messageId && message.componentStatus === 'pending'
+    ))?.component?.componentId;
+    if (componentId) {
+      setWorkflowState((currentWorkflow) => ({
+        ...currentWorkflow,
+        steps: currentWorkflow.steps.map((step) => (
+          step.componentId === componentId ? { ...step, status } : step
+        )),
+      }));
+    }
     setMessages((currentMessages) => currentMessages.map((message) => (
-      message.id === messageId && message.componentStatus === 'requested'
+      message.id === messageId && message.componentStatus === 'pending'
         ? { ...message, componentStatus: status }
         : message
     )));
@@ -285,17 +466,23 @@ export default function App() {
     if (isLoading) return;
     setMessages([welcomeMessage]);
     setIntegrationContext(emptyIntegrationContext());
+    setWorkflowState({ steps: [], complete: false });
     setAgentError('');
   }
 
   function editComponent(componentId: ComponentId) {
-    const editPrompts: Record<ComponentId, string> = {
-      'github-connection': 'Edit the GitHub connection settings.',
-      'github-issues': 'Edit the GitHub issue filters.',
-      'google-sheets-connection': 'Edit the Google Sheets connection.',
-      'sheets-destination': 'Edit the Sheets destination.',
-    };
     sendMessage(editPrompts[componentId]);
+  }
+
+  function editReviewSection(messageId: string, componentId: ComponentId) {
+    if (isLoading) return;
+    const messagesWithReviewClosed = messages.map((message) => (
+      message.id === messageId && message.component?.componentId === 'workflow-review'
+        ? { ...message, componentStatus: 'completed' as const }
+        : message
+    ));
+    setMessages(messagesWithReviewClosed);
+    sendMessage(editPrompts[componentId], messagesWithReviewClosed);
   }
 
   const showSuggestions = messages.length === 1;
@@ -337,6 +524,7 @@ export default function App() {
           <div className="chat-scroll-area">
             <div className="chat-thread">
               <div className="thread-date">TODAY</div>
+              <WorkflowProgress workflow={workflowState} />
               {messages.map((message) => (
                 <ChatMessage
                   key={message.id}
@@ -344,6 +532,7 @@ export default function App() {
                   onFormSubmit={submitComponent}
                   onComponentStatusChange={updateComponentStatus}
                   onEditComponent={editComponent}
+                  onEditReviewSection={editReviewSection}
                 />
               ))}
               {isLoading && (

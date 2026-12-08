@@ -1,12 +1,13 @@
 import { useState, type FormEvent } from 'react';
 import type { CatalogFormProps } from '../../types/ComponentTypes';
+import { spreadsheets } from '../../data/mockData';
 import { FormActions } from '../common/FormActions';
 import { FormFeedback } from '../common/FormFeedback';
 import { FormField } from '../common/FormField';
 import { SelectField } from '../common/SelectField';
 
 const authOptions = [
-  { value: 'oauth', label: 'Google OAuth (mock)' },
+  { value: 'oauth', label: 'OAuth 2.0 (mock)' },
   { value: 'service-account', label: 'Service account (mock)' },
 ];
 
@@ -14,17 +15,34 @@ export function GoogleConnection({ initialValues, onSubmit }: CatalogFormProps) 
   const [connectionName, setConnectionName] = useState(initialValues?.connectionName ?? '');
   const [email, setEmail] = useState(initialValues?.email ?? '');
   const [authMethod, setAuthMethod] = useState(initialValues?.authMethod ?? authOptions[0].value);
-  const [status, setStatus] = useState<'not-connected' | 'connected'>('not-connected');
+  const [spreadsheet, setSpreadsheet] = useState(initialValues?.spreadsheet ?? '');
+  const [worksheet, setWorksheet] = useState(initialValues?.worksheet ?? '');
+  const [status, setStatus] = useState<'not-connected' | 'connected'>(
+    initialValues?.status === 'connected' || initialValues?.status === 'mock-connected'
+      ? 'connected'
+      : 'not-connected',
+  );
   const [error, setError] = useState('');
+  const spreadsheetOptions = initialValues?.spreadsheet
+    && !spreadsheets.some((item) => item.value === initialValues.spreadsheet)
+    ? [
+      { value: initialValues.spreadsheet, label: `${initialValues.spreadsheet} (from conversation)` },
+      ...spreadsheets,
+    ]
+    : spreadsheets;
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!connectionName.trim() || !email.trim()) {
-      setError('Complete the connection name and Google account email.');
+    if (!connectionName.trim() || !email.trim() || !spreadsheet || !worksheet.trim()) {
+      setError('Complete the connection name, Google account, spreadsheet, and sheet name.');
       return;
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      setError('Enter a valid email address.');
+      setError('Enter a valid Google account email address.');
+      return;
+    }
+    if (!authOptions.some((option) => option.value === authMethod)) {
+      setError('Choose OAuth 2.0 or Service Account authentication.');
       return;
     }
 
@@ -34,12 +52,14 @@ export function GoogleConnection({ initialValues, onSubmit }: CatalogFormProps) 
       connectionName: connectionName.trim(),
       email: email.trim(),
       authMethod,
+      spreadsheet,
+      worksheet: worksheet.trim(),
       status: 'connected',
     });
   }
 
   return (
-    <form className="catalog-form" onSubmit={handleSubmit}>
+    <form className="catalog-form" noValidate onSubmit={handleSubmit}>
       <div className="connection-status">
         <span className={`status-dot ${status}`} aria-hidden="true" />
         <span>Authentication status</span>
@@ -50,7 +70,7 @@ export function GoogleConnection({ initialValues, onSubmit }: CatalogFormProps) 
           <span className="section-index">01</span>
           <div>
             <h3>Connection details</h3>
-            <p>Connect an account to use your sample spreadsheet list.</p>
+            <p>Configure the account used for this mock Google Sheets connection.</p>
           </div>
         </div>
         <FormField
@@ -62,7 +82,7 @@ export function GoogleConnection({ initialValues, onSubmit }: CatalogFormProps) 
           required
         />
         <FormField
-          label="Google account email"
+          label="Google account"
           name="email"
           type="email"
           placeholder="name@example.com"
@@ -80,8 +100,34 @@ export function GoogleConnection({ initialValues, onSubmit }: CatalogFormProps) 
           required
         />
       </div>
+      <div className="form-section">
+        <div className="form-section-heading">
+          <span className="section-index">02</span>
+          <div>
+            <h3>Spreadsheet details</h3>
+            <p>Choose a sample spreadsheet and the sheet to use in the next workflow step.</p>
+          </div>
+        </div>
+        <SelectField
+          label="Spreadsheet"
+          name="spreadsheet"
+          options={[{ value: '', label: 'Choose a spreadsheet' }, ...spreadsheetOptions]}
+          value={spreadsheet}
+          onChange={(event) => setSpreadsheet(event.target.value)}
+          required
+        />
+        <FormField
+          label="Sheet name"
+          name="worksheet"
+          placeholder="e.g. Open Issues"
+          description="Enter the worksheet tab name in the selected spreadsheet."
+          value={worksheet}
+          onChange={(event) => setWorksheet(event.target.value)}
+          required
+        />
+      </div>
       {error && <FormFeedback message={error} tone="error" />}
-      <FormActions note="No OAuth or API calls">Connect Google Sheets</FormActions>
+      <FormActions note="Mock connection only">Connect Google Sheets</FormActions>
     </form>
   );
 }

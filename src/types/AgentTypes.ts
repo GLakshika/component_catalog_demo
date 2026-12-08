@@ -2,6 +2,8 @@ import type {
   ComponentFormValues,
   ComponentId,
   ComponentLifecycleStatus,
+  GoogleSheetsFieldMapping,
+  WorkflowSimulationResult,
 } from './ComponentTypes';
 
 export interface GitHubConnectionConfiguration {
@@ -23,6 +25,8 @@ export interface GoogleConnectionConfiguration {
   connectionName: string;
   email: string;
   authMethod: string;
+  spreadsheet: string;
+  worksheet: string;
   status: 'mock-connected';
 }
 
@@ -33,6 +37,18 @@ export interface SheetsDestinationConfiguration {
   writeMode: 'append' | 'update';
 }
 
+export interface SheetsFieldMappingConfiguration {
+  mappings: GoogleSheetsFieldMapping[];
+}
+
+export interface WorkflowReviewConfiguration {
+  ready: boolean;
+}
+
+export interface WorkflowExecutionConfiguration {
+  result: WorkflowSimulationResult;
+}
+
 export interface IntegrationConfigurationState {
   github: {
     connection?: GitHubConnectionConfiguration;
@@ -41,11 +57,17 @@ export interface IntegrationConfigurationState {
   googleSheets: {
     connection?: GoogleConnectionConfiguration;
     destination?: SheetsDestinationConfiguration;
+    fieldMapping?: SheetsFieldMappingConfiguration;
   };
+  workflowReview?: WorkflowReviewConfiguration;
+  workflowExecution?: WorkflowExecutionConfiguration;
 }
 
 export interface IntegrationContext {
   goal?: 'github-issues-to-google-sheets' | 'github-issues' | 'google-sheets';
+  needsRevalidation?: ComponentId[];
+  workflowReady?: boolean;
+  workflowExecution?: WorkflowSimulationResult;
   github: {
     connection?: GitHubConnectionConfiguration;
     repository?: string;
@@ -60,7 +82,33 @@ export interface IntegrationContext {
     worksheet?: string;
     range?: string;
     writeMode?: SheetsDestinationConfiguration['writeMode'];
+    fieldMappings?: GoogleSheetsFieldMapping[];
   };
+}
+
+export type WorkflowConfiguration =
+  | GitHubConnectionConfiguration
+  | GitHubIssuesConfiguration
+  | GoogleConnectionConfiguration
+  | SheetsDestinationConfiguration
+  | SheetsFieldMappingConfiguration
+  | WorkflowReviewConfiguration
+  | WorkflowExecutionConfiguration;
+
+export interface WorkflowStep {
+  componentId: ComponentId;
+  status: ComponentLifecycleStatus;
+  dependsOn: ComponentId[];
+  missingInformation: string[];
+  configuration?: WorkflowConfiguration;
+}
+
+export interface IntegrationWorkflowState {
+  goal?: IntegrationContext['goal'];
+  steps: WorkflowStep[];
+  complete: boolean;
+  readyForExecution?: boolean;
+  simulationCompleted?: boolean;
 }
 
 export interface ConversationTurn {
@@ -77,7 +125,17 @@ export interface AgentResponse {
   message: string;
   component?: AgentComponentRequest;
   componentStatus?: ComponentLifecycleStatus;
+  conversationState?: IntegrationContext;
+  workflow?: IntegrationWorkflowState;
+  missingInformation?: string[];
+  clarification?: string;
   conversationComplete: boolean;
+}
+
+export interface AgentApiResponse extends AgentResponse {
+  conversationState: IntegrationContext;
+  workflow: IntegrationWorkflowState;
+  missingInformation: string[];
 }
 
 export interface AgentContext {
@@ -85,10 +143,16 @@ export interface AgentContext {
   configurations: IntegrationConfigurationState;
   integrationContext: IntegrationContext;
   pendingComponents?: ComponentId[];
+  componentStatuses?: Partial<Record<ComponentId, ComponentLifecycleStatus>>;
   latestSubmission?: {
     componentId: ComponentId;
     values: ComponentFormValues;
   };
+}
+
+export interface AgentRequest extends AgentContext {
+  conversationId?: string;
+  githubTokenConfigured?: boolean;
 }
 
 export interface ChatMessage {
