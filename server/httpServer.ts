@@ -59,6 +59,7 @@ function isAgentRequest(value: unknown): value is AgentRequest {
       || typeof value.latestSubmission.componentId !== 'string'
       || !componentIds.includes(value.latestSubmission.componentId as ComponentId)
       || !isRecord(value.latestSubmission.values)
+      || (value.latestSubmission.summary !== undefined && typeof value.latestSubmission.summary !== 'string')
       || !Object.values(value.latestSubmission.values).every((item) => typeof item === 'string')) {
       return false;
     }

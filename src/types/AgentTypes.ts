@@ -39,6 +39,8 @@ export interface SheetsDestinationConfiguration {
 
 export interface SheetsFieldMappingConfiguration {
   mappings: GoogleSheetsFieldMapping[];
+  suggestedMappings: GoogleSheetsFieldMapping[];
+  confirmed: boolean;
 }
 
 export interface WorkflowReviewConfiguration {
@@ -83,6 +85,8 @@ export interface IntegrationContext {
     range?: string;
     writeMode?: SheetsDestinationConfiguration['writeMode'];
     fieldMappings?: GoogleSheetsFieldMapping[];
+    suggestedFieldMappings?: GoogleSheetsFieldMapping[];
+    fieldMappingsConfirmed?: boolean;
   };
 }
 
@@ -119,6 +123,7 @@ export interface ConversationTurn {
 export interface AgentComponentRequest {
   componentId: ComponentId;
   props?: Record<string, unknown>;
+  highlightedFields?: string[];
 }
 
 export interface AgentResponse {
@@ -147,6 +152,7 @@ export interface AgentContext {
   latestSubmission?: {
     componentId: ComponentId;
     values: ComponentFormValues;
+    summary?: string;
   };
 }
 

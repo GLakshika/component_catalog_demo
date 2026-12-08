@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { ChatComposer } from './components/chat/ChatComposer';
 import { ChatMessage } from './components/chat/ChatMessage';
 import { WorkflowProgress } from './components/workflow/WorkflowProgress';
-import { githubIssueSourceFields } from './data/mockData';
+import { githubIssueSourceFields, suggestedGithubIssueMappings } from './data/mockData';
 import { requestAgent } from './services/agentApiClient';
 import {
   getConfigurationsFromIntegrationContext,
@@ -65,6 +65,64 @@ function requiredValue(values: ComponentFormValues, field: string) {
 
 function isIssueState(value: string): value is 'open' | 'closed' | 'all' {
   return value === 'open' || value === 'closed' || value === 'all';
+}
+
+function summarizeConfigurationChanges(
+  previous: IntegrationConfigurationState,
+  next: IntegrationConfigurationState,
+  componentId: ComponentId,
+): string | undefined {
+  const changes: string[] = [];
+  if (componentId === 'github-connection') {
+    const before = previous.github.connection;
+    const after = next.github.connection;
+    if (!before || !after) return undefined;
+    if (before.connectionName !== after.connectionName) changes.push(`connection name: ${after.connectionName}`);
+    if (before.account !== after.account) changes.push(`GitHub account: ${after.account}`);
+    if (before.authMethod !== after.authMethod) changes.push(`authentication method: ${after.authMethod}`);
+    if (before.token !== after.token) changes.push('personal access token updated');
+  } else if (componentId === 'github-issues') {
+    const before = previous.github.issues;
+    const after = next.github.issues;
+    if (!before || !after) return undefined;
+    if (before.repository !== after.repository) changes.push(`repository: ${after.repository}`);
+    if (before.state !== after.state) changes.push(`issue state: ${after.state}`);
+    if (before.labels !== after.labels) changes.push(`labels: ${after.labels || 'removed'}`);
+    if (before.assignee !== after.assignee) changes.push(`assignee: ${after.assignee || 'any assignee'}`);
+    if (before.limit !== after.limit) changes.push(`maximum issues: ${after.limit}`);
+  } else if (componentId === 'sheets-destination') {
+    const before = previous.googleSheets.destination;
+    const after = next.googleSheets.destination;
+    if (!before || !after) return undefined;
+    if (before.spreadsheet !== after.spreadsheet) changes.push(`spreadsheet: ${after.spreadsheet}`);
+    if (before.worksheet !== after.worksheet) changes.push(`worksheet: ${after.worksheet}`);
+    if (before.range !== after.range) changes.push(`range: ${after.range || 'default'}`);
+    if (before.writeMode !== after.writeMode) changes.push(`write behavior: ${after.writeMode}`);
+  } else if (componentId === 'google-sheets-connection') {
+    const before = previous.googleSheets.connection;
+    const after = next.googleSheets.connection;
+    if (!before || !after) return undefined;
+    if (before.connectionName !== after.connectionName) changes.push(`connection name: ${after.connectionName}`);
+    if (before.email !== after.email) changes.push(`Google account: ${after.email}`);
+    if (before.authMethod !== after.authMethod) changes.push(`authentication method: ${after.authMethod}`);
+    if (before.spreadsheet !== after.spreadsheet) changes.push(`spreadsheet: ${after.spreadsheet}`);
+    if (before.worksheet !== after.worksheet) changes.push(`worksheet: ${after.worksheet}`);
+  } else if (componentId === 'sheets-field-mapping') {
+    const before = previous.googleSheets.fieldMapping?.mappings ?? [];
+    const after = next.googleSheets.fieldMapping?.mappings ?? [];
+    const sourceFields = new Set([...before, ...after].map((mapping) => mapping.sourceField));
+    sourceFields.forEach((sourceField) => {
+      const oldColumn = before.find((mapping) => mapping.sourceField === sourceField)?.destinationColumn;
+      const newColumn = after.find((mapping) => mapping.sourceField === sourceField)?.destinationColumn;
+      if (oldColumn !== newColumn) {
+        const label = githubIssueSourceFields.find((field) => field.value === sourceField)?.label
+          ?? sourceField;
+        changes.push(`${label}: ${newColumn ?? 'mapping removed'}`);
+      }
+    });
+  }
+  if (changes.length === 0) return `Updated ${componentId.replace(/-/g, ' ')}; no field values changed.`;
+  return `Updated ${componentId.replace(/-/g, ' ')}: ${changes.join('; ')}.`;
 }
 
 function saveConfiguration(
@@ -152,6 +210,11 @@ function saveConfiguration(
         ...current,
         googleSheets: {
           ...current.googleSheets,
+          fieldMapping: current.googleSheets.fieldMapping ?? {
+            mappings: suggestedGithubIssueMappings.map((mapping) => ({ ...mapping })),
+            suggestedMappings: suggestedGithubIssueMappings.map((mapping) => ({ ...mapping })),
+            confirmed: false,
+          },
           destination: {
             spreadsheet: requiredValue(values, 'spreadsheet'),
             worksheet: requiredValue(values, 'worksheet'),
@@ -187,7 +250,11 @@ function saveConfiguration(
         throw new Error('Each GitHub source field can only be mapped once.');
       }
 
-      const fieldMapping: SheetsFieldMappingConfiguration = { mappings };
+      const fieldMapping: SheetsFieldMappingConfiguration = {
+        mappings,
+        suggestedMappings: current.googleSheets.fieldMapping?.suggestedMappings ?? [],
+        confirmed: true,
+      };
       return {
         ...current,
         googleSheets: {
@@ -432,12 +499,20 @@ export default function App() {
       nextConfigurations,
       componentId,
     );
+    const summary = summarizeConfigurationChanges(configurations, nextConfigurations, componentId);
     const nextMessages = messages.map((message) => (
       message.id === messageId ? { ...message, componentStatus: 'completed' as const } : message
     ));
     setMessages(nextMessages);
     setIntegrationContext(nextIntegrationContext);
-    void askAgent(createAgentContext(nextMessages, nextIntegrationContext, { componentId, values }), nextMessages).finally(() => {
+    void askAgent(
+      createAgentContext(nextMessages, nextIntegrationContext, {
+        componentId,
+        values,
+        ...(summary ? { summary } : {}),
+      }),
+      nextMessages,
+    ).finally(() => {
       submissionInFlightRef.current = false;
     });
     scrollToLatestMessage();

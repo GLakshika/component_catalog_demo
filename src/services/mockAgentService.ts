@@ -1,5 +1,5 @@
 import { githubIssueSourceFields, issueLabels, repositories, spreadsheets } from '../data/mockData.ts';
-import { getComponentMetadataById } from '../registry/componentMetadata.ts';
+import { componentMetadata, getComponentMetadataById } from '../registry/componentMetadata.ts';
 import { getWorkflowExecutionData } from './workflowSimulation.ts';
 import type {
   AgentContext,
@@ -47,6 +47,27 @@ function getLatestUserText(history: ConversationTurn[]) {
 
 function getRecentUserText(history: ConversationTurn[]) {
   return getUserTurns(history).map((turn) => turn.content).reverse().join('\n');
+}
+
+const intentStopWords = new Set(['a', 'an', 'and', 'for', 'in', 'my', 'of', 'the', 'to', 'with']);
+
+function getIntentTokens(text: string) {
+  return text.toLowerCase().replace(/[^a-z0-9]+/g, ' ')
+    .split(/\s+/)
+    .map((token) => token === 'starting' ? 'start' : token)
+    .filter((token) => token && !intentStopWords.has(token));
+}
+
+function matchesSupportedIntent(text: string, supportedIntent: string) {
+  const textTokens = new Set(getIntentTokens(text));
+  const intentTokens = getIntentTokens(supportedIntent);
+  return intentTokens.length > 0 && intentTokens.every((token) => textTokens.has(token));
+}
+
+function getIntentComponent(text: string): ComponentId | undefined {
+  return componentMetadata.find((definition) => (
+    definition.supportedIntents.some((intent) => matchesSupportedIntent(text, intent))
+  ))?.componentId;
 }
 
 function extractConversationIntent(text: string) {
@@ -104,7 +125,9 @@ function extractConversationIntent(text: string) {
 
   const labelsMatch = text.match(/\blabels?\s*(?:are|is|include|to|as|:|=)\s*["']?([^.!?\n]+)/i);
   if (labelsMatch) result.github.labels = labelsMatch[1].trim().replace(/["']$/, '');
-  else if (/\b(?:no labels|without labels|remove labels|clear labels)\b/i.test(text)) result.github.labels = '';
+  else if (/\b(?:no labels|without labels|remove(?:\s+the)?\s+labels?(?:\s+filter)?|clear(?:\s+the)?\s+labels?(?:\s+filter)?)\b/i.test(text)) {
+    result.github.labels = '';
+  }
 
   const assigneeMatch = text.match(/\b(?:assigned to|assignee\s*(?:is|to|as|:|=))\s*@?([a-z0-9-]+)/i);
   if (assigneeMatch) result.github.assignee = assigneeMatch[1];
@@ -131,7 +154,7 @@ function extractConversationIntent(text: string) {
   else if (namedSpreadsheet) result.googleSheets.spreadsheet = namedSpreadsheet[1].trim();
 
   const worksheetMatch = text.match(
-    /\b(?:worksheet|tab|sheet)\s+(?:named|called|is)\s+(?:"([^"]+)"|'([^']+)'|([^,.!?]+))/i,
+    /\b(?:worksheet|tab|sheet)\s+(?:named|called|is|to|as)\s+(?:"([^"]+)"|'([^']+)'|([^,.!?]+))/i,
   );
   const worksheet = worksheetMatch?.[1] ?? worksheetMatch?.[2] ?? worksheetMatch?.[3];
   if (worksheet) result.googleSheets.worksheet = worksheet.trim().replace(/\s+(and|in|for)\s+.*$/i, '');
@@ -141,21 +164,9 @@ function extractConversationIntent(text: string) {
 
 export function updateIntegrationContext(current: IntegrationContext, text: string): IntegrationContext {
   const intent = extractConversationIntent(text);
-  const updatesConfiguration = Object.keys(intent.github).length > 0
-    || Object.keys(intent.googleSheets).length > 0;
-  const requestsRevision = /\b(change|update|edit|modify|adjust|correct|revise|replace|switch|set|remove|clear)\b/i.test(text);
-  const changesGoal = intent.goal !== undefined && intent.goal !== current.goal;
   return {
-    goal: intent.goal ?? current.goal,
-    needsRevalidation: current.needsRevalidation,
-    workflowReady: updatesConfiguration || requestsRevision || changesGoal
-      ? false
-      : current.workflowReady,
-    workflowExecution: updatesConfiguration || requestsRevision || changesGoal
-      ? undefined
-      : current.workflowExecution,
-    github: { ...current.github, ...intent.github },
-    googleSheets: { ...current.googleSheets, ...intent.googleSheets },
+    ...current,
+    goal: current.goal ?? intent.goal,
   };
 }
 
@@ -173,54 +184,22 @@ function isAffirmativeClarification(context: AgentContext) {
 
 function getRequestedComponents(context: AgentContext): ComponentId[] {
   const conversationText = getUserTurns(context.history).map((turn) => turn.content).join('\n');
-  const inferredAgreement = isAffirmativeClarification(context) ? '\nGitHub issues and store them in Google Sheets' : '';
+  const inferredAgreement = isAffirmativeClarification(context)
+    ? '\nStart GitHub-to-Google-Sheets workflow'
+    : '';
   const inferredGoal = context.integrationContext.goal === 'github-issues-to-google-sheets'
-    ? '\nGitHub issues and store them in Google Sheets'
+    ? '\nStart GitHub-to-Google-Sheets workflow'
     : context.integrationContext.goal === 'github-issues'
       ? '\nRetrieve GitHub issues'
       : context.integrationContext.goal === 'google-sheets'
         ? '\nSave results in Google Sheets'
         : '';
-  const userText = `${conversationText}${inferredAgreement}${inferredGoal}`.toLowerCase();
-  const mentionsGitHub = /\bgithub\b|\brepository\b|\brepositories\b|\brepo\b|\brepos\b/.test(userText);
-  const mentionsIssues = /\bissues?\b/.test(userText);
-  const mentionsSheets = /\bgoogle\s*sheets?\b|\bspreadsheets?\b|\bworksheets?\b|\bsheets?\b/.test(userText);
-  const mentionsConnection = /\bconnect(?:ion)?\b|\bauthenticate\b|\bauthentication\b|\btoken\b|\boauth\b/.test(userText);
-  const mentionsIssueAction = /\b(retrieve|get|fetch|pull|sync|track|manage)\b/.test(userText);
-  const mentionsWriteAction = /\b(save|store|write|export|send|append|destination)\b/.test(userText);
-
-  const requestsIssues = mentionsIssues && (mentionsGitHub || mentionsSheets);
-  const requestsGitHubConnection = requestsIssues || (mentionsGitHub && mentionsConnection);
-  const requestsSheetsDestination = mentionsSheets
-    && (mentionsWriteAction || (requestsIssues && (mentionsIssueAction || mentionsGitHub)));
-  const requestsSheetsConnection = requestsSheetsDestination || (mentionsSheets && mentionsConnection);
-
-  const requested: ComponentId[] = [];
-  if (requestsGitHubConnection) {
-    requested.push('github-connection');
-    if (requestsIssues) requested.push('github-issues');
-  }
-  if (requestsSheetsConnection) {
-    requested.push('google-sheets-connection');
-    if (requestsSheetsDestination) {
-      requested.push('sheets-destination', 'sheets-field-mapping', 'workflow-review', 'workflow-execution');
-    }
-  }
-
-  if (requested.length === 0) return [];
-
-  const domainPosition = (domain: 'github' | 'sheets') => {
-    const matches = domain === 'github'
-      ? [userText.indexOf('github'), userText.search(/\b(?:repository|repositories|repo|repos)\b/)]
-      : [userText.search(/\bgoogle\s*sheets?\b|\bspreadsheets?\b|\bworksheets?\b|\bsheets?\b/)];
-    return Math.min(...matches.filter((position) => position >= 0));
-  };
-
-  return requested.sort((left, right) => {
-    const leftPosition = left.startsWith('github') ? domainPosition('github') : domainPosition('sheets');
-    const rightPosition = right.startsWith('github') ? domainPosition('github') : domainPosition('sheets');
-    return leftPosition - rightPosition;
-  });
+  const userText = `${conversationText}${inferredAgreement}${inferredGoal}`;
+  return componentMetadata
+    .filter((definition) => definition.supportedIntents.some((intent) => (
+      matchesSupportedIntent(userText, intent)
+    )))
+    .map((definition) => definition.componentId);
 }
 
 function getDependencyOrderedRequirements(requested: ComponentId[]): ComponentId[] {
@@ -320,7 +299,8 @@ function getMissingRequiredFields(
       ];
     }
     case 'sheets-field-mapping': {
-      const mappings = configurations.googleSheets.fieldMapping?.mappings ?? [];
+      const fieldMapping = configurations.googleSheets.fieldMapping;
+      const mappings = fieldMapping?.mappings ?? [];
       const columns = mappings.map((mapping) => mapping.destinationColumn.trim().toLowerCase());
       const sourceFields = mappings.map((mapping) => mapping.sourceField);
       return [
@@ -331,6 +311,7 @@ function getMissingRequiredFields(
         ...(mappings.some((mapping) => !mapping.destinationColumn.trim()) ? ['Destination column names'] : []),
         ...(new Set(sourceFields).size !== sourceFields.length ? ['Unique source fields'] : []),
         ...(new Set(columns).size !== columns.length ? ['Unique destination column names'] : []),
+        ...(mappings.length > 0 && !fieldMapping?.confirmed ? ['Review and confirm suggested mappings'] : []),
       ];
     }
     case 'workflow-review': {
@@ -434,7 +415,10 @@ function getSavedValues(
     }
     case 'sheets-field-mapping': {
       const values = configurations.googleSheets.fieldMapping;
-      return values ? { fieldMappings: values.mappings } : {};
+      return values ? {
+        fieldMappings: values.mappings,
+        suggestedFieldMappings: values.suggestedMappings,
+      } : {};
     }
     case 'workflow-review': return {};
     case 'workflow-execution': return {};
@@ -547,24 +531,101 @@ function getComponentPrefills(componentId: ComponentId, context: AgentContext): 
         writeMode: context.integrationContext.googleSheets.writeMode,
       }
       : componentId === 'sheets-field-mapping'
-        ? { fieldMappings: context.integrationContext.googleSheets.fieldMappings }
+        ? {
+          fieldMappings: context.integrationContext.googleSheets.fieldMappings,
+          suggestedFieldMappings: context.integrationContext.googleSheets.suggestedFieldMappings,
+          repository: context.integrationContext.github.repository,
+          spreadsheet: context.integrationContext.googleSheets.spreadsheet,
+          worksheet: context.integrationContext.googleSheets.worksheet,
+        }
       : {};
 
   const prefills = {
-    ...priorConversationValues,
     ...savedConfiguration,
     ...integrationContextValues,
+    ...priorConversationValues,
   };
   if (componentId === 'github-issues') {
     const { state, ...otherValues } = prefills;
-    const issueState = prefills.issueState ?? state;
+    const issueState = priorConversationValues.state
+      ?? priorConversationValues.issueState
+      ?? prefills.issueState
+      ?? state;
     return issueState ? { ...otherValues, issueState } : otherValues;
   }
   return prefills;
 }
 
+type MappingSourceField = typeof githubIssueSourceFields[number]['value'];
+
+interface MappingChange {
+  sourceField?: MappingSourceField;
+  columnName?: string;
+}
+
+function getMappingSourceField(text: string): MappingSourceField | undefined {
+  const fieldMatch = text.match(
+    /\b(?:issue\s+)?(title|number|state|labels?|assignee|url|created(?:\s+date)?|updated(?:\s+date)?)\b/i,
+  );
+  const fieldName = fieldMatch?.[1]?.toLowerCase().replace(/\s+/g, '_');
+  const aliases: Record<string, MappingSourceField> = {
+    title: 'title',
+    number: 'number',
+    state: 'state',
+    label: 'labels',
+    labels: 'labels',
+    assignee: 'assignee',
+    url: 'html_url',
+    created: 'created_at',
+    created_date: 'created_at',
+    updated: 'updated_at',
+    updated_date: 'updated_at',
+  };
+  return fieldName ? aliases[fieldName] : undefined;
+}
+
+function getMappingChange(text: string): MappingChange | undefined {
+  if (!/\b(?:destination\s+)?columns?\b/i.test(text)) return undefined;
+  const sourceField = getMappingSourceField(text);
+  const columnMatch = text.match(
+    /\b(?:destination\s+)?columns?\b.*?\b(?:to|as|called|named|=|:)\s*["'`]?([^.!?\n]+?)["'`]?[.!?]?\s*$/i,
+  );
+  const columnName = columnMatch?.[1]?.trim();
+  if (!sourceField && !columnName && getIntentComponent(text) === 'sheets-field-mapping') {
+    return undefined;
+  }
+  return {
+    ...(sourceField ? { sourceField } : {}),
+    ...(columnName ? { columnName } : {}),
+  };
+}
+
+function getPendingMappingClarification(context: AgentContext):
+  | { kind: 'source' }
+  | { kind: 'column'; sourceField: MappingSourceField }
+  | undefined {
+  const lastAssistantText = getLastAssistantText(context.history);
+  if (lastAssistantText.includes('Which GitHub issue field should I change the destination column for?')) {
+    return { kind: 'source' };
+  }
+  const columnQuestion = lastAssistantText.match(
+    /What should the destination column for the (title|number|state|labels?|assignee|url|created(?: date)?|updated(?: date)?) be called\?/i,
+  );
+  const sourceField = columnQuestion && getMappingSourceField(columnQuestion[1]);
+  return sourceField ? { kind: 'column', sourceField } : undefined;
+}
+
 function getCorrectionTarget(text: string): ComponentId | undefined {
-  const explicitChange = /\b(change|update|edit|modify|adjust|correct|revise|replace|switch|set|remove|clear)\b/i.test(text);
+  const explicitChange = /\b(change|update|edit|modify|adjust|correct|revise|replace|switch|set|remove|clear|increase|decrease|raise|lower)\b/i.test(text);
+  const intentComponent = getIntentComponent(text);
+  if (intentComponent === 'workflow-review' && /\breview\b/i.test(text)) {
+    return intentComponent;
+  }
+  if (intentComponent === 'sheets-field-mapping'
+    && /\b(configure|edit|change|update|modify|map|add|remove)\b/i.test(text)) {
+    return intentComponent;
+  }
+  if (explicitChange && intentComponent) return intentComponent;
   if (/\b(?:run|rerun|repeat|start)\b.*\bsimulation\b/i.test(text)) return 'workflow-execution';
   if (explicitChange && /\bworkflow\s+review\b/i.test(text)) return 'workflow-review';
   const explicitRevision = /\bactually\b/i.test(text)
@@ -577,17 +638,20 @@ function getCorrectionTarget(text: string): ComponentId | undefined {
   if (repositories.some((item) => text.toLowerCase().includes(item.value.toLowerCase()))) {
     return 'github-issues';
   }
+  if (getMappingChange(text)) {
+    return 'sheets-field-mapping';
+  }
   if (/\b(field|column)\s*mappings?\b|\bmappings?\b/i.test(text)) {
     return 'sheets-field-mapping';
   }
   if (spreadsheets.some((item) => text.toLowerCase().includes(item.label.toLowerCase()))) {
     return 'sheets-destination';
   }
-  if (/\b(?:issues?|repositories|repository|repos|repo|issue filters?|issue state|issue type|labels?|assignee|(?:maximum|max)(?:\s+number\s+of)?\s+issues?|issue limit)\b/i.test(text)) {
-    return 'github-issues';
-  }
   if (/\b(spreadsheet|worksheet|tab|destination|range|append|existing rows)\b/i.test(text)) {
     return 'sheets-destination';
+  }
+  if (/\b(?:issues?|repositories|repository|repos|repo|issue filters?|issue state|issue type|labels?|assignee|(?:maximum|max)(?:\s+number\s+of)?\s+issues?|issue limit)\b/i.test(text)) {
+    return 'github-issues';
   }
   if (/\b(google account|google email|sheets connection|oauth)\b/i.test(text)) {
     return 'google-sheets-connection';
@@ -598,11 +662,23 @@ function getCorrectionTarget(text: string): ComponentId | undefined {
   return undefined;
 }
 
+function areComponentDependenciesComplete(context: AgentContext, componentId: ComponentId) {
+  const workflow = getWorkflowState(context);
+  const dependencies = getComponentMetadataById(componentId)?.dependsOn ?? [];
+  return dependencies.every((dependency) => (
+    workflow.steps.find((step) => step.componentId === dependency)?.status === 'completed'
+  ));
+}
+
 function isCorrectionSaved(componentId: ComponentId, configurations: IntegrationConfigurationState) {
   return Boolean(getConfiguration(configurations, componentId));
 }
 
-function getCorrectionResponse(context: AgentContext, componentId: ComponentId): AgentResponse {
+function getCorrectionResponse(
+  context: AgentContext,
+  componentId: ComponentId,
+  mappingChange?: MappingChange,
+): AgentResponse {
   const hasSavedValues = isCorrectionSaved(componentId, context.configurations);
   const isPending = context.pendingComponents?.includes(componentId) ?? false;
   if (!hasSavedValues && !isPending) {
@@ -619,11 +695,40 @@ function getCorrectionResponse(context: AgentContext, componentId: ComponentId):
     };
   }
 
+  const componentPrefills = getComponentPrefills(componentId, context);
+  if (componentId === 'sheets-field-mapping' && mappingChange?.sourceField && mappingChange.columnName) {
+    const mappings = componentPrefills.fieldMappings ?? [];
+    if (!mappings.some((mapping) => mapping.sourceField === mappingChange.sourceField)) {
+      return {
+        message: `I couldn’t find a saved destination column for the ${mappingChange.sourceField} field. Add that mapping in the Sheets field mappings form.`,
+        conversationComplete: false,
+      };
+    }
+    componentPrefills.fieldMappings = mappings.map((mapping) => (
+      mapping.sourceField === mappingChange.sourceField
+        ? { ...mapping, destinationColumn: mappingChange.columnName ?? mapping.destinationColumn }
+        : mapping
+    ));
+  }
+
+  const intent = extractConversationIntent(getLatestUserText(context.history));
+  const highlightedFields = componentId === 'github-issues'
+    ? Object.keys(intent.github).filter((field) => (
+      ['repository', 'issueState', 'labels', 'assignee', 'limit'].includes(field)
+    )).map((field) => field === 'issueState' ? 'state' : field)
+    : componentId === 'sheets-destination'
+      ? Object.keys(intent.googleSheets).filter((field) => (
+        ['spreadsheet', 'worksheet'].includes(field)
+      ))
+      : componentId === 'sheets-field-mapping' && mappingChange?.sourceField
+        ? [`mapping:${mappingChange.sourceField}:destinationColumn`]
+        : [];
   return {
     message: `I’ve prefilled the ${componentNames[componentId]} with the information already available. Review it and submit the changes; this only updates the local preview.`,
     component: {
       componentId,
-      props: getComponentPrefills(componentId, context),
+      props: componentPrefills,
+      ...(highlightedFields.length > 0 ? { highlightedFields } : {}),
     },
     componentStatus: 'needs_update',
     conversationComplete: false,
@@ -672,6 +777,7 @@ function getClarifyingResponse(context: AgentContext): string {
 function getSubmissionAcknowledgement(context: AgentContext): string | undefined {
   const submission = context.latestSubmission;
   if (!submission) return undefined;
+  if (submission.summary) return submission.summary;
   if (submission.componentId === 'github-issues') {
     const repository = submission.values.repository?.trim();
     const state = submission.values.state;
@@ -779,9 +885,57 @@ export async function respondToConversation(context: AgentContext): Promise<Agen
 
   const latestText = getLatestUserText(context.history);
   if (!context.latestSubmission) {
+    const pendingMappingClarification = getPendingMappingClarification(context);
+    if (pendingMappingClarification?.kind === 'source') {
+      const sourceField = getMappingSourceField(latestText);
+      if (!sourceField) {
+        return {
+          message: 'Which GitHub issue field should I change the destination column for?',
+          conversationComplete: false,
+          clarification: 'mapping-source-field',
+        };
+      }
+      return {
+        message: `What should the destination column for the ${sourceField} be called?`,
+        conversationComplete: false,
+        clarification: 'mapping-column-name',
+      };
+    }
+    if (pendingMappingClarification?.kind === 'column') {
+      const columnName = latestText.trim().replace(/^["'`]|["'`]$/g, '').replace(/[.!?]+$/, '').trim();
+      if (!columnName) {
+        return {
+          message: `What should the destination column for the ${pendingMappingClarification.sourceField} be called?`,
+          conversationComplete: false,
+          clarification: 'mapping-column-name',
+        };
+      }
+      return getCorrectionResponse(context, 'sheets-field-mapping', {
+        sourceField: pendingMappingClarification.sourceField,
+        columnName,
+      });
+    }
+
+    const mappingChange = getMappingChange(latestText);
+    if (mappingChange && (!mappingChange.sourceField || !mappingChange.columnName)) {
+      return {
+        message: mappingChange.sourceField
+          ? `What should the destination column for the ${mappingChange.sourceField} be called?`
+          : 'Which GitHub issue field should I change the destination column for?',
+        conversationComplete: false,
+        clarification: mappingChange.sourceField ? 'mapping-column-name' : 'mapping-source-field',
+      };
+    }
     const correctionTarget = getCorrectionTarget(latestText);
     if (correctionTarget) {
-      return getCorrectionResponse(context, correctionTarget);
+      const hasSavedValues = isCorrectionSaved(correctionTarget, context.configurations);
+      const isPending = context.pendingComponents?.includes(correctionTarget) ?? false;
+      const hasPendingForm = (context.pendingComponents?.length ?? 0) > 0;
+      const reviewPrerequisitesReady = correctionTarget !== 'workflow-review'
+        || areComponentDependenciesComplete(context, correctionTarget);
+      if (reviewPrerequisitesReady && (hasSavedValues || isPending || hasPendingForm)) {
+        return getCorrectionResponse(context, correctionTarget, mappingChange);
+      }
     }
 
     const informationalResponse = getInformationalResponse(latestText);

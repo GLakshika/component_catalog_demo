@@ -45,7 +45,11 @@ export function getConfigurationsFromIntegrationContext(
     }
     : undefined;
   const fieldMapping = destination.fieldMappings !== undefined
-    ? { mappings: destination.fieldMappings }
+    ? {
+      mappings: destination.fieldMappings,
+      suggestedMappings: destination.suggestedFieldMappings ?? [],
+      confirmed: destination.fieldMappingsConfirmed ?? true,
+    }
     : undefined;
 
   return {
@@ -84,6 +88,17 @@ export function mergeConfigurationsIntoIntegrationContext(
     ),
   );
   if (githubConnectionChanged) changedPrerequisites.push('github-connection');
+  const previousConfigurations = getConfigurationsFromIntegrationContext(current);
+  const previousIssues = previousConfigurations.github.issues;
+  if (previousIssues && issues && (
+    previousIssues.repository !== issues.repository
+    || previousIssues.state !== issues.state
+    || previousIssues.labels !== issues.labels
+    || previousIssues.assignee !== issues.assignee
+    || previousIssues.limit !== issues.limit
+  )) {
+    changedPrerequisites.push('github-issues');
+  }
   const sheetsConnectionChanged = Boolean(
     current.googleSheets.connection
     && configurations.googleSheets.connection
@@ -97,7 +112,6 @@ export function mergeConfigurationsIntoIntegrationContext(
     ),
   );
   if (sheetsConnectionChanged) changedPrerequisites.push('google-sheets-connection');
-  const previousConfigurations = getConfigurationsFromIntegrationContext(current);
   const previousDestination = previousConfigurations.googleSheets.destination;
   if (previousDestination && destination && (
     previousDestination.spreadsheet !== destination.spreadsheet
@@ -165,6 +179,8 @@ export function mergeConfigurationsIntoIntegrationContext(
       } : {}),
       ...(configurations.googleSheets.fieldMapping ? {
         fieldMappings: configurations.googleSheets.fieldMapping.mappings,
+        suggestedFieldMappings: configurations.googleSheets.fieldMapping.suggestedMappings,
+        fieldMappingsConfirmed: configurations.googleSheets.fieldMapping.confirmed,
       } : {}),
     },
   };
