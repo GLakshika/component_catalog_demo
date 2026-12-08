@@ -616,7 +616,7 @@ function getPendingMappingClarification(context: AgentContext):
 }
 
 function getCorrectionTarget(text: string): ComponentId | undefined {
-  const explicitChange = /\b(change|update|edit|modify|adjust|correct|revise|replace|switch|set|remove|clear|increase|decrease|raise|lower)\b/i.test(text);
+  const explicitChange = /\b(change|update|edit|modify|adjust|correct|revise|replace|switch|set|remove|clear|increase|decrease|raise|lower|configure)\b/i.test(text);
   const intentComponent = getIntentComponent(text);
   if (intentComponent === 'workflow-review' && /\breview\b/i.test(text)) {
     return intentComponent;

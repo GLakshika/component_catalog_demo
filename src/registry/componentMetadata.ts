@@ -9,6 +9,7 @@ export const componentMetadata = [
     requiredFields: ['Connection name', 'GitHub account', 'Authentication method', 'Personal access token'],
     optionalFields: [],
     supportedIntents: [
+      'connect GitHub',
       'connect GitHub account',
       'configure GitHub connection',
       'start GitHub-to-Google-Sheets workflow',
@@ -26,6 +27,8 @@ export const componentMetadata = [
     requiredFields: ['Repository', 'Issue state', 'Maximum issues'],
     optionalFields: ['Labels', 'Assignee'],
     supportedIntents: [
+      'select GitHub repository',
+      'choose GitHub repository',
       'retrieve GitHub issues',
       'change GitHub issue filters',
       'change GitHub filters',
@@ -51,14 +54,16 @@ export const componentMetadata = [
     ],
     optionalFields: [],
     supportedIntents: [
+      'configure Google Sheets',
       'connect Google Sheets',
+      'configure Google Sheets connection',
       'save issues in Google Sheets',
       'save results in Google Sheets',
       'start GitHub-to-Google-Sheets workflow',
       'retrieve GitHub issues and save them in Google Sheets',
     ],
     outputConfiguration: ['googleSheets.connection'],
-    dependsOn: ['github-issues'],
+    dependsOn: [],
     componentType: 'form',
   },
   {
@@ -69,6 +74,7 @@ export const componentMetadata = [
     requiredFields: ['Spreadsheet', 'Worksheet name', 'Write behavior'],
     optionalFields: ['Destination range'],
     supportedIntents: [
+      'choose a spreadsheet destination',
       'choose spreadsheet destination',
       'configure worksheet',
       'save issues in Google Sheets',
@@ -88,6 +94,7 @@ export const componentMetadata = [
     requiredFields: ['At least one source field', 'Unique destination column names'],
     optionalFields: [],
     supportedIntents: [
+      'configure field mapping',
       'configure spreadsheet columns',
       'edit spreadsheet mappings',
       'change spreadsheet mappings',

@@ -5,12 +5,14 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "dev:agent": "node --experimental-strip-types server/index.ts",
+    "dev:agent": "node --env-file-if-exists=.env --experimental-strip-types server/index.ts",
     "typecheck:agent": "tsc -p tsconfig.agent.json",
+    "test:agent": "node --experimental-strip-types --test server/agent/GeminiAgentProvider.test.ts",
     "build": "tsc -b && npm run typecheck:agent && vite build",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@google/genai": "^3.8.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

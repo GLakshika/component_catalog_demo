@@ -120,6 +120,8 @@ export interface ConversationTurn {
   content: string;
 }
 
+export type AgentProviderName = 'mock' | 'gemini';
+
 export interface AgentComponentRequest {
   componentId: ComponentId;
   props?: Record<string, unknown>;
@@ -138,6 +140,7 @@ export interface AgentResponse {
 }
 
 export interface AgentApiResponse extends AgentResponse {
+  provider: AgentProviderName;
   conversationState: IntegrationContext;
   workflow: IntegrationWorkflowState;
   missingInformation: string[];
@@ -168,4 +171,5 @@ export interface ChatMessage {
   component?: AgentComponentRequest;
   componentStatus?: ComponentLifecycleStatus;
   conversationComplete?: boolean;
+  agentProvider?: AgentProviderName;
 }

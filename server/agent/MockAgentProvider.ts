@@ -76,6 +76,8 @@ function withoutToken(response: AgentApiResponse): AgentApiResponse {
 }
 
 export class MockAgentProvider implements AgentProvider {
+  readonly providerName = 'mock' as const;
+
   async respond(request: AgentRequest): Promise<AgentApiResponse> {
     const restoredRequest = restoreTokenPresence(request);
     const latestUserText = [...restoredRequest.history].reverse()
@@ -98,6 +100,7 @@ export class MockAgentProvider implements AgentProvider {
     const workflow = getWorkflowState({ ...context, componentStatuses });
     const responseWithState: AgentApiResponse = {
       ...response,
+      provider: this.providerName,
       conversationState: integrationContext,
       workflow,
       missingInformation: workflow.steps

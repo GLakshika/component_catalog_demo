@@ -8,7 +8,7 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 
 const server = createAgentHttpServer(createAgentProvider());
 server.listen(port, '127.0.0.1', () => {
-  console.info(`Mock Agent API listening on http://127.0.0.1:${port}`);
+  console.info(`Agent API listening on http://127.0.0.1:${port}`);
 });
 server.on('error', (error) => {
   console.error('Could not start the Agent API:', error);

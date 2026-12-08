@@ -93,6 +93,15 @@ function sendJson(response: import('node:http').ServerResponse, statusCode: numb
 
 export function createAgentHttpServer(provider: AgentProvider): Server {
   return createServer(async (request, response) => {
+    if (request.url === '/api/agent/status') {
+      if (request.method !== 'GET') {
+        response.setHeader('Allow', 'GET');
+        sendJson(response, 405, { error: 'Only GET requests are supported.' });
+        return;
+      }
+      sendJson(response, 200, { provider: provider.providerName });
+      return;
+    }
     if (request.url !== '/api/agent') {
       sendJson(response, 404, { error: 'Route not found.' });
       return;
