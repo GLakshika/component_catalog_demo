@@ -15,16 +15,21 @@ export const spreadsheets = [
 ];
 
 export const githubIssueSourceFields = [
-  { value: 'title', label: 'Issue Title (title)', defaultColumn: 'Issue Title' },
   { value: 'number', label: 'Issue Number (number)', defaultColumn: 'Issue Number' },
-  { value: 'state', label: 'Issue State (state)', defaultColumn: 'Issue State' },
+  { value: 'title', label: 'Title (title)', defaultColumn: 'Title' },
+  { value: 'state', label: 'State (state)', defaultColumn: 'State' },
   { value: 'labels', label: 'Labels (labels)', defaultColumn: 'Labels' },
   { value: 'assignee', label: 'Assignee (assignee)', defaultColumn: 'Assignee' },
-  { value: 'html_url', label: 'Issue URL (html_url)', defaultColumn: 'Issue URL' },
-  { value: 'created_at', label: 'Created Date (created_at)', defaultColumn: 'Created Date' },
-  { value: 'updated_at', label: 'Updated Date (updated_at)', defaultColumn: 'Updated Date' },
+  { value: 'html_url', label: 'URL (html_url)', defaultColumn: 'URL' },
+  { value: 'created_at', label: 'Created At (created_at)', defaultColumn: 'Created At' },
+  { value: 'updated_at', label: 'Updated At (updated_at)', defaultColumn: 'Updated At' },
 ] as const satisfies readonly {
   value: GitHubIssueSourceField;
   label: string;
   defaultColumn: string;
 }[];
+
+export const suggestedGithubIssueMappings = githubIssueSourceFields.map(({ value, defaultColumn }) => ({
+  sourceField: value,
+  destinationColumn: defaultColumn,
+}));

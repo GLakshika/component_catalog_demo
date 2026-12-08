@@ -11,7 +11,7 @@ const writeModeOptions = [
   { value: 'update', label: 'Update existing rows' },
 ];
 
-export function SheetsDestination({ initialValues, onSubmit }: CatalogFormProps) {
+export function SheetsDestination({ initialValues, highlightedFields = [], onSubmit }: CatalogFormProps) {
   const [spreadsheet, setSpreadsheet] = useState(initialValues?.spreadsheet ?? '');
   const [worksheet, setWorksheet] = useState(initialValues?.worksheet ?? '');
   const [range, setRange] = useState(initialValues?.range ?? '');
@@ -58,6 +58,7 @@ export function SheetsDestination({ initialValues, onSubmit }: CatalogFormProps)
         <SelectField
           label="Google spreadsheet"
           name="spreadsheet"
+          highlighted={highlightedFields.includes('spreadsheet')}
           options={[{ value: '', label: 'Choose a spreadsheet' }, ...spreadsheetOptions]}
           value={spreadsheet}
           onChange={(event) => setSpreadsheet(event.target.value)}
@@ -66,6 +67,7 @@ export function SheetsDestination({ initialValues, onSubmit }: CatalogFormProps)
         <FormField
           label="Worksheet name"
           name="worksheet"
+          highlighted={highlightedFields.includes('worksheet')}
           placeholder="e.g. Open Issues"
           description="Enter the tab name inside the selected spreadsheet."
           value={worksheet}
@@ -85,6 +87,7 @@ export function SheetsDestination({ initialValues, onSubmit }: CatalogFormProps)
         <FormField
           label="Destination range"
           name="range"
+          highlighted={highlightedFields.includes('range')}
           placeholder="A1:D100"
           description="Optional. Use a cell or range like A1 or A1:D100."
           value={range}
@@ -93,6 +96,7 @@ export function SheetsDestination({ initialValues, onSubmit }: CatalogFormProps)
         <SelectField
           label="When rows already exist"
           name="writeMode"
+          highlighted={highlightedFields.includes('writeMode')}
           options={writeModeOptions}
           value={writeMode}
           onChange={(event) => setWriteMode(event.target.value)}

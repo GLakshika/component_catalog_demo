@@ -90,6 +90,14 @@ const mockIssues: Omit<MockGitHubIssue, 'repository'>[] = [
   },
 ];
 
+export function getMockIssuePreview(repository: string, limit = 3): MockGitHubIssue[] {
+  return mockIssues.slice(0, limit).map((issue) => ({
+    ...issue,
+    repository,
+    html_url: `https://github.com/${repository}/issues/${issue.number}`,
+  }));
+}
+
 export function getWorkflowSimulationValidationErrors(
   configurations: IntegrationConfigurationState,
   workflowReady: boolean,

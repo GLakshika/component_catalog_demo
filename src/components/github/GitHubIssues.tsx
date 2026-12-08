@@ -12,7 +12,7 @@ const stateOptions = [
   { value: 'all', label: 'All issues' },
 ];
 
-export function GitHubIssues({ initialValues, onSubmit }: CatalogFormProps) {
+export function GitHubIssues({ initialValues, highlightedFields = [], onSubmit }: CatalogFormProps) {
   const [repository, setRepository] = useState(initialValues?.repository ?? repositories[0].value);
   const [state, setState] = useState(initialValues?.state ?? 'open');
   const [labels, setLabels] = useState(initialValues?.labels ?? 'bug, enhancement');
@@ -49,6 +49,7 @@ export function GitHubIssues({ initialValues, onSubmit }: CatalogFormProps) {
         <SelectField
           label="GitHub repository"
           name="repository"
+          highlighted={highlightedFields.includes('repository')}
           options={repositoryOptions}
           value={repository}
           onChange={(event) => setRepository(event.target.value)}
@@ -57,6 +58,7 @@ export function GitHubIssues({ initialValues, onSubmit }: CatalogFormProps) {
         <SelectField
           label="Issue state"
           name="state"
+          highlighted={highlightedFields.includes('state')}
           description="Choose which issue status to include in the selection."
           options={stateOptions}
           value={state}
@@ -76,6 +78,7 @@ export function GitHubIssues({ initialValues, onSubmit }: CatalogFormProps) {
         <FormField
           label="Labels"
           name="labels"
+          highlighted={highlightedFields.includes('labels')}
           placeholder="bug, documentation"
           description={`Separate labels with commas. Examples: ${issueLabels.join(', ')}.`}
           value={labels}
@@ -84,6 +87,7 @@ export function GitHubIssues({ initialValues, onSubmit }: CatalogFormProps) {
         <FormField
           label="Assignee"
           name="assignee"
+          highlighted={highlightedFields.includes('assignee')}
           placeholder="GitHub username"
           description="Leave blank to include issues assigned to anyone."
           value={assignee}
@@ -92,6 +96,7 @@ export function GitHubIssues({ initialValues, onSubmit }: CatalogFormProps) {
         <FormField
           label="Maximum issues"
           name="limit"
+          highlighted={highlightedFields.includes('limit')}
           type="number"
           min={1}
           max={1000}

@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import { githubIssueSourceFields } from '../../data/mockData';
+import { githubIssueSourceFields, spreadsheets } from '../../data/mockData';
+import { getMockIssuePreview } from '../../services/workflowSimulation';
 import type {
   CatalogFormProps,
   ComponentFormValues,
@@ -47,10 +48,11 @@ function getMappingFieldErrors(
   return errors;
 }
 
-export function SheetsFieldMapping({ initialValues, onSubmit }: CatalogFormProps) {
+export function SheetsFieldMapping({ initialValues, highlightedFields = [], onSubmit }: CatalogFormProps) {
   const [mappings, setMappings] = useState<GoogleSheetsFieldMapping[]>(
     () => initialValues?.fieldMappings?.map((mapping) => ({ ...mapping })) ?? [],
   );
+  const suggestedMappings = initialValues?.suggestedFieldMappings ?? [];
   const [error, setError] = useState('');
   const [mappingErrors, setMappingErrors] = useState<Record<number, MappingFieldErrors>>({});
   const [isSourcePickerOpen, setIsSourcePickerOpen] = useState(false);
@@ -59,17 +61,35 @@ export function SheetsFieldMapping({ initialValues, onSubmit }: CatalogFormProps
   const availableSourceFields = githubIssueSourceFields.filter(({ value }) => (
     !mappings.some((mapping) => mapping.sourceField === value)
   ));
+  const repository = initialValues?.repository ?? 'sample/repository';
+  const spreadsheetLabel = spreadsheets.find(
+    (spreadsheet) => spreadsheet.value === initialValues?.spreadsheet,
+  )?.label ?? initialValues?.spreadsheet ?? 'Selected spreadsheet';
+  const worksheet = initialValues?.worksheet ?? 'Selected worksheet';
+  const previewIssues = getMockIssuePreview(repository, 3);
+
+  function getPreviewCell(issue: (typeof previewIssues)[number], sourceField: GoogleSheetsFieldMapping['sourceField']) {
+    const value = issue[sourceField];
+    if (Array.isArray(value)) return value.join(', ') || '—';
+    return value ?? '—';
+  }
 
   function updateMapping(index: number, patch: Partial<GoogleSheetsFieldMapping>) {
     const nextMappings = mappings.map((mapping, currentIndex) => (
       currentIndex === index ? { ...mapping, ...patch } : mapping
     ));
-    const nextErrors = getMappingFieldErrors(nextMappings);
-    if (patch.sourceField && nextErrors[index]?.sourceField === 'This source field is already mapped.') {
-      setMappingErrors(nextErrors);
-      setError('Fix the highlighted mapping fields before submitting.');
-      return;
+    const conflictingIndex = patch.sourceField
+      ? mappings.findIndex((mapping, currentIndex) => (
+        currentIndex !== index && mapping.sourceField === patch.sourceField
+      ))
+      : -1;
+    if (patch.sourceField && conflictingIndex >= 0) {
+      nextMappings[conflictingIndex] = {
+        ...nextMappings[conflictingIndex],
+        sourceField: mappings[index].sourceField,
+      };
     }
+    const nextErrors = getMappingFieldErrors(nextMappings);
     setMappings(nextMappings);
     setMappingErrors(nextErrors);
     setError(Object.keys(nextErrors).length > 0 ? 'Fix the highlighted mapping fields before submitting.' : '');
@@ -128,24 +148,39 @@ export function SheetsFieldMapping({ initialValues, onSubmit }: CatalogFormProps
           <span className="section-index">01</span>
           <div>
             <h3>Map issue fields to columns</h3>
-            <p>Choose which GitHub issue fields should be represented in the destination sheet.</p>
+            <p>Review the suggested columns, then customize the structure for your sheet.</p>
           </div>
+        </div>
+        <div className="mapping-suggestion-note">
+          <strong>Suggested mapping generated</strong>
+          <span>
+            {repository} → {spreadsheetLabel} / {worksheet}
+          </span>
+          <span>Changing to a source already in use swaps the two source fields.</span>
         </div>
         <div className="field-mapping-list">
           {mappings.map((mapping, index) => {
-            const availableFields = githubIssueSourceFields.filter(({ value }) => (
-              value === mapping.sourceField
-              || !mappings.some((candidate, candidateIndex) => (
-                candidateIndex !== index && candidate.sourceField === value
-              ))
+            const isSuggested = suggestedMappings.some((suggestion) => (
+              suggestion.sourceField === mapping.sourceField
+              && suggestion.destinationColumn === mapping.destinationColumn
             ));
 
             return (
-              <div className="field-mapping-row" key={`${mapping.sourceField}-${index}`}>
+              <div
+                className={`field-mapping-row${highlightedFields.includes(`mapping:${mapping.sourceField}:destinationColumn`) ? ' field-highlighted' : ''}`}
+                key={`${mapping.sourceField}-${index}`}
+              >
+                <div className="mapping-row-heading">
+                  <span>Mapping {String(index + 1).padStart(2, '0')}</span>
+                  <span className={`mapping-origin ${isSuggested ? 'suggested' : 'edited'}`}>
+                    {isSuggested ? 'Suggested' : 'Edited'}
+                  </span>
+                </div>
                 <SelectField
                   label="GitHub source field"
                   name={`mapping-${index}-source`}
-                  options={availableFields.map(({ value, label }) => ({ value, label }))}
+                  highlighted={highlightedFields.includes(`mapping:${mapping.sourceField}:sourceField`)}
+                  options={githubIssueSourceFields.map(({ value, label }) => ({ value, label }))}
                   value={mapping.sourceField}
                   onChange={(event) => {
                     const selectedField = githubIssueSourceFields.find(
@@ -159,6 +194,7 @@ export function SheetsFieldMapping({ initialValues, onSubmit }: CatalogFormProps
                 <FormField
                   label="Google Sheets column"
                   name={`mapping-${index}-destination`}
+                  highlighted={highlightedFields.includes(`mapping:${mapping.sourceField}:destinationColumn`)}
                   value={mapping.destinationColumn}
                   onChange={(event) => updateMapping(index, { destinationColumn: event.target.value })}
                   placeholder="e.g. Issue Title"
@@ -217,8 +253,51 @@ export function SheetsFieldMapping({ initialValues, onSubmit }: CatalogFormProps
         )}
       </div>
 
+      <div className="form-section mapping-preview-section">
+        <div className="form-section-heading">
+          <span className="section-index">02</span>
+          <div>
+            <h3>Spreadsheet preview</h3>
+            <p>Example rows update as you edit the source fields or column names.</p>
+          </div>
+        </div>
+        <div className="mapping-preview-meta">
+          <strong>{spreadsheetLabel}</strong>
+          <span>{worksheet} · Mock GitHub issue examples</span>
+        </div>
+        {mappings.length > 0 ? (
+          <div className="mapping-preview-table-wrap">
+            <table className="mapping-preview-table" aria-label="Live Google Sheets mapping preview">
+              <thead>
+                <tr>
+                  {mappings.map((mapping) => (
+                    <th key={`${mapping.sourceField}-${mapping.destinationColumn}`}>
+                      <span>{mapping.destinationColumn || 'Untitled column'}</span>
+                      <small>{githubIssueSourceFields.find((field) => field.value === mapping.sourceField)?.value}</small>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {previewIssues.map((issue) => (
+                  <tr key={issue.number}>
+                    {mappings.map((mapping) => (
+                      <td key={`${issue.number}-${mapping.sourceField}`}>
+                        {getPreviewCell(issue, mapping.sourceField)}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="mapping-preview-empty">Add a source field to preview the spreadsheet structure.</p>
+        )}
+      </div>
+
       {error && <FormFeedback message={error} tone="error" />}
-      <FormActions note="Mappings are saved in this local preview">Save field mappings</FormActions>
+      <FormActions note="Review the preview; mappings are saved in this local preview">Confirm field mappings</FormActions>
     </form>
   );
 }
