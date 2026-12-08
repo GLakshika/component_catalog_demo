@@ -47,6 +47,7 @@ export function ChatMessage({
             componentId={message.component.componentId}
             configuration={message.component.props}
             lifecycleStatus={message.componentStatus ?? 'active'}
+            highlightedFields={message.component.highlightedFields}
             onActivate={() => onComponentStatusChange(message.id, 'active')}
             onSubmit={(componentId, values) => onFormSubmit(message.id, componentId, values)}
             onEditComponent={(componentId) => onEditReviewSection(message.id, componentId)}

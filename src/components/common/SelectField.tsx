@@ -9,6 +9,7 @@ interface SelectFieldProps extends SelectHTMLAttributes<HTMLSelectElement> {
   label: string;
   description?: string;
   error?: string;
+  highlighted?: boolean;
   options: SelectOption[];
 }
 
@@ -18,6 +19,7 @@ export function SelectField({
   error,
   id,
   required,
+  highlighted = false,
   options,
   ...selectProps
 }: SelectFieldProps) {
@@ -27,7 +29,7 @@ export function SelectField({
   const describedBy = [descriptionId, errorId].filter(Boolean).join(' ') || undefined;
 
   return (
-    <div className="field">
+    <div className={`field${highlighted ? ' field-highlighted' : ''}`}>
       <label className="field-label" htmlFor={fieldId}>
         {label}
         {required && (

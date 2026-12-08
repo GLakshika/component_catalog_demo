@@ -5,6 +5,7 @@ interface FormFieldProps extends InputHTMLAttributes<HTMLInputElement> {
   description?: string;
   error?: string;
   trailing?: ReactNode;
+  highlighted?: boolean;
 }
 
 export function FormField({
@@ -14,6 +15,7 @@ export function FormField({
   id,
   required,
   trailing,
+  highlighted = false,
   ...inputProps
 }: FormFieldProps) {
   const fieldId = id ?? inputProps.name;
@@ -22,7 +24,7 @@ export function FormField({
   const describedBy = [descriptionId, errorId].filter(Boolean).join(' ') || undefined;
 
   return (
-    <div className="field">
+    <div className={`field${highlighted ? ' field-highlighted' : ''}`}>
       <div className="field-heading">
         <label className="field-label" htmlFor={fieldId}>
           {label}
