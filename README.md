@@ -23,7 +23,7 @@ The frontend proxies `/api` requests to the local Node server on `127.0.0.1:3100
 - `src/services/agentApiClient.ts` sends typed conversation requests to the local API and reports HTTP or response-format errors.
 - `server/agent/AgentProvider.ts` defines the backend provider contract. `server/agent/MockAgentProvider.ts` delegates to the existing rules-based planner and returns conversation state, workflow progress, missing information, and clarification details.
 - `src/services/mockAgentService.ts` remains the explicitly rule-based mock planner. It extracts repository, issue-filter, and Sheets destination details into `IntegrationContext`, incorporates validated form submissions, and derives workflow progress from requested components, dependencies, and configuration validity. It does not call an LLM.
-- `server/httpServer.ts` validates bounded JSON requests for `POST /api/agent` and reports the selected runtime provider through `GET /api/agent/status`; `server/agent/providerFactory.ts` selects the mock provider by default. Agent responses identify whether Gemini or the mock fallback handled the request.
+- `server/httpServer.ts` validates bounded JSON requests for `POST /api/agent`; `server/agent/providerFactory.ts` always selects the mock provider.
 - `src/services/integrationContext.ts` contains the shared context/configuration synchronization helpers used by the UI and planner.
 - `src/components/catalog/DynamicComponentRenderer.tsx` resolves agent component IDs through the registry, normalizes conversation configuration into form initial values, and renders only approved TSX components.
 - `src/registry/componentMetadata.ts` contains React-free component metadata and dependencies for backend planning. `src/registry/componentRegistry.ts` combines that metadata with the approved React references for rendering.
@@ -39,9 +39,9 @@ The frontend proxies `/api` requests to the local Node server on `127.0.0.1:3100
 - The conversation remains open after workflow completion. Follow-up configuration edits go through the active provider and reopen the saved component; simulation runs only after the user submits the execution form.
 - Updating a connection marks configured dependents for review using the registry dependency metadata. Changing the selected spreadsheet or worksheet also marks its field mappings for review.
 
-The backend supports `AGENT_PROVIDER=mock` (the default) and `AGENT_PROVIDER=gemini`. To use Gemini locally, copy `.env.example` to `.env`, set `GEMINI_API_KEY`, and run `npm run dev:agent`; the server script loads `.env` before provider initialization. `GEMINI_MODEL` may select another supported model. `.env` is ignored by Git. Gemini returns a schema-constrained decision that is validated against the component catalog and field rules. Proposed values only prefill an existing form; they do not update workflow state until the user submits it. If the Gemini request fails or produces invalid output, the provider explicitly falls back to the mock agent. The frontend never evaluates generated JSX.
+The prototype uses the local rules-based mock agent as its only provider. It does not make LLM calls or require API keys. Proposed configuration values are collected through the existing forms, and workflow state changes only after form submission. The frontend never evaluates generated JSX.
 
-Run `npm run test:agent` for provider, validation, fallback, token-redaction, and workflow-state tests. To test a live Gemini request, configure a valid key in `.env`, start the agent server with `npm run dev:agent`, and submit a chat request in the UI. Never share or commit the key.
+Run `npm run test:agent` for mock component-selection, configuration-change, and completed-workflow conversation tests.
 
 The workflow is marked ready for simulation only after all required steps pass validation and the user confirms the review. The final execution step uses mock data and does not execute the integration or move data.
 

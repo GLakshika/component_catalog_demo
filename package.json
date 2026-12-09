@@ -5,9 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "dev:agent": "node --env-file-if-exists=.env --experimental-strip-types server/index.ts",
+    "dev:agent": "node --experimental-strip-types server/index.ts",
     "typecheck:agent": "tsc -p tsconfig.agent.json",
-    "test:agent": "node --experimental-strip-types --test server/agent/GeminiAgentProvider.test.ts",
+    "test:agent": "node --experimental-strip-types --test server/agent/MockAgentProvider.test.ts",
     "build": "tsc -b && npm run typecheck:agent && vite build",
     "preview": "vite preview"
   },

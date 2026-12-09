@@ -35,11 +35,7 @@ export function ChatMessage({
       <div className="message-content">
         <div className="message-byline">
           <strong>{isAssistant ? 'Demo assistant' : 'You'}</strong>
-          {isAssistant && message.agentProvider && (
-            <span className="agent-tag">
-              {message.agentProvider === 'gemini' ? 'GEMINI AGENT' : 'MOCK AGENT'}
-            </span>
-          )}
+          {isAssistant && <span className="agent-tag">MOCK AGENT</span>}
         </div>
         <p className="message-text">{message.content}</p>
         {message.conversationComplete && (
