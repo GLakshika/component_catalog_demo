@@ -82,14 +82,30 @@ export class MockAgentProvider implements AgentProvider {
     const restoredRequest = restoreTokenPresence(request);
     const latestUserText = [...restoredRequest.history].reverse()
       .find((turn) => turn.role === 'user')?.content ?? '';
-    const integrationContext = restoredRequest.latestSubmission
+    let integrationContext = restoredRequest.latestSubmission
       ? restoredRequest.integrationContext
       : updateIntegrationContext(restoredRequest.integrationContext, latestUserText);
-    const context: AgentContext = {
+    let context: AgentContext = {
       ...restoredRequest,
       integrationContext,
       configurations: getConfigurationsFromIntegrationContext(integrationContext),
     };
+    const initialWorkflow = getWorkflowState(context);
+    if (
+      integrationContext.workflowReady !== initialWorkflow.readyForExecution
+      || (!initialWorkflow.readyForExecution && integrationContext.workflowExecution)
+    ) {
+      integrationContext = {
+        ...integrationContext,
+        workflowReady: initialWorkflow.readyForExecution,
+        ...(initialWorkflow.readyForExecution ? {} : { workflowExecution: undefined }),
+      };
+      context = {
+        ...context,
+        integrationContext,
+        configurations: getConfigurationsFromIntegrationContext(integrationContext),
+      };
+    }
     const response = await respondToConversation(context);
     const componentStatuses = { ...context.componentStatuses };
     if (response.component) {

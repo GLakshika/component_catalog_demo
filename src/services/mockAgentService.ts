@@ -195,11 +195,18 @@ function getRequestedComponents(context: AgentContext): ComponentId[] {
         ? '\nSave results in Google Sheets'
         : '';
   const userText = `${conversationText}${inferredAgreement}${inferredGoal}`;
-  return componentMetadata
+  const requested = componentMetadata
     .filter((definition) => definition.supportedIntents.some((intent) => (
       matchesSupportedIntent(userText, intent)
     )))
     .map((definition) => definition.componentId);
+  if (
+    (requested.includes('sheets-destination') || requested.includes('sheets-field-mapping'))
+    && !requested.includes('github-issues')
+  ) {
+    requested.push('github-issues');
+  }
+  return requested;
 }
 
 function getDependencyOrderedRequirements(requested: ComponentId[]): ComponentId[] {
@@ -350,12 +357,22 @@ export function getWorkflowState(context: AgentContext): IntegrationWorkflowStat
       ...(configuration ? { configuration } : {}),
     };
   });
+  const requiredConfigurationSteps = steps.filter((step) => (
+    step.componentId !== 'workflow-review' && step.componentId !== 'workflow-execution'
+  ));
+  const allRequiredConfigurationStepsComplete = requiredConfigurationSteps.length > 0
+    && requiredConfigurationSteps.every((step) => step.status === 'completed');
+  const workflowReview = steps.find((step) => step.componentId === 'workflow-review');
 
   return {
     goal: context.integrationContext.goal,
     steps,
     complete: steps.length > 0 && steps.every((step) => step.status === 'completed'),
-    readyForExecution: context.integrationContext.workflowReady ?? false,
+    readyForExecution: Boolean(
+      context.integrationContext.workflowReady
+      && allRequiredConfigurationStepsComplete
+      && workflowReview?.status === 'completed',
+    ),
     simulationCompleted: Boolean(context.integrationContext.workflowExecution),
   };
 }
@@ -881,8 +898,6 @@ function isPrefillReply(context: AgentContext, text: string) {
 
 /** Local rules-based planner used by the mock provider; no model is called. */
 export async function respondToConversation(context: AgentContext): Promise<AgentResponse> {
-  await new Promise((resolve) => setTimeout(resolve, 350));
-
   const latestText = getLatestUserText(context.history);
   if (!context.latestSubmission) {
     const pendingMappingClarification = getPendingMappingClarification(context);

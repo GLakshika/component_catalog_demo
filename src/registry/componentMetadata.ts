@@ -9,6 +9,7 @@ export const componentMetadata = [
     requiredFields: ['Connection name', 'GitHub account', 'Authentication method', 'Personal access token'],
     optionalFields: [],
     supportedIntents: [
+      'set up GitHub connection',
       'connect GitHub',
       'connect GitHub account',
       'configure GitHub connection',
@@ -104,7 +105,7 @@ export const componentMetadata = [
       'retrieve GitHub issues and save them in Google Sheets',
     ],
     outputConfiguration: ['googleSheets.fieldMapping'],
-    dependsOn: ['sheets-destination'],
+    dependsOn: ['sheets-destination', 'github-issues'],
     componentType: 'form',
   },
   {

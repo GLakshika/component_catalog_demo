@@ -72,7 +72,7 @@ const mockIssues: Omit<MockGitHubIssue, 'repository'>[] = [
     title: 'Repair stale issue timestamps',
     number: 749,
     state: 'closed',
-    labels: ['bug'],
+    labels: ['bug', 'enhancement'],
     assignee: 'octocat',
     html_url: 'https://github.com/mock/repository/issues/749',
     created_at: '2025-12-10T11:30:00Z',
