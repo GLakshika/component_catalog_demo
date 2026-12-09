@@ -3,6 +3,7 @@ import test from 'node:test';
 import type { AgentRequest, IntegrationConfigurationState } from '../../src/types/AgentTypes.ts';
 import type { WorkflowSimulationResult } from '../../src/types/ComponentTypes.ts';
 import { runWorkflowSimulation } from '../../src/services/workflowSimulation.ts';
+import { getGitHubIssuesFormDefaults } from '../../src/components/github/githubIssuesFormDefaults.ts';
 import { createAgentProvider } from './providerFactory.ts';
 import { MockAgentProvider } from './MockAgentProvider.ts';
 
@@ -349,8 +350,22 @@ test('the full GitHub Issues to Sheets workflow completes when all required step
   assert.equal(response.conversationState.workflowReady, true);
 });
 
-test('closed issues are included when the selected state and default labels match', () => {
-  const configurations = {
+function createSimulationConfigurations(
+  state: 'open' | 'closed' | 'all',
+  labels = '',
+): IntegrationConfigurationState {
+  const mappings = [
+    { sourceField: 'number' as const, destinationColumn: 'Issue Number' },
+    { sourceField: 'title' as const, destinationColumn: 'Title' },
+    { sourceField: 'state' as const, destinationColumn: 'State' },
+    { sourceField: 'labels' as const, destinationColumn: 'Labels' },
+    { sourceField: 'assignee' as const, destinationColumn: 'Assignee' },
+    { sourceField: 'html_url' as const, destinationColumn: 'URL' },
+    { sourceField: 'created_at' as const, destinationColumn: 'Created At' },
+    { sourceField: 'updated_at' as const, destinationColumn: 'Updated At' },
+  ];
+
+  return {
     github: {
       connection: {
         connectionName: 'Demo GitHub',
@@ -360,8 +375,8 @@ test('closed issues are included when the selected state and default labels matc
       },
       issues: {
         repository: 'owner/repo',
-        state: 'closed',
-        labels: 'bug, enhancement',
+        state,
+        labels,
         assignee: '',
         limit: 100,
       },
@@ -382,18 +397,71 @@ test('closed issues are included when the selected state and default labels matc
         writeMode: 'append',
       },
       fieldMapping: {
-        mappings: [{ sourceField: 'title', destinationColumn: 'Title' }],
-        suggestedMappings: [{ sourceField: 'title', destinationColumn: 'Title' }],
+        mappings,
+        suggestedMappings: mappings,
         confirmed: true,
       },
     },
-  } satisfies IntegrationConfigurationState;
+  };
+}
+
+test('closed issues are included when the selected state and default labels match', () => {
+  const configurations = createSimulationConfigurations('closed', 'bug, enhancement');
 
   const result = runWorkflowSimulation(configurations, true);
 
   assert.ok(result.issues.length > 0);
   assert.ok(result.issues.every((issue) => issue.state === 'closed'));
   assert.ok(result.issues.some((issue) => issue.number === 749));
+});
+
+test('open, closed, and all filters return realistic mock issues and mapped fields', () => {
+  const openResult = runWorkflowSimulation(createSimulationConfigurations('open'), true);
+  const closedResult = runWorkflowSimulation(createSimulationConfigurations('closed'), true);
+  const allResult = runWorkflowSimulation(createSimulationConfigurations('all'), true);
+
+  assert.ok(openResult.issues.length > 0);
+  assert.ok(openResult.issues.every((issue) => issue.state === 'open'));
+  assert.ok(closedResult.issues.length > 0);
+  assert.ok(closedResult.issues.every((issue) => issue.state === 'closed'));
+  assert.deepEqual(
+    new Set(allResult.issues.map((issue) => issue.number)),
+    new Set([...openResult.issues, ...closedResult.issues].map((issue) => issue.number)),
+  );
+  assert.deepEqual(new Set(allResult.issues.map((issue) => issue.state)), new Set(['open', 'closed']));
+  assert.ok(new Set(allResult.issues.map((issue) => issue.labels.join(','))).size > 1);
+  assert.ok(new Set(allResult.issues.map((issue) => issue.assignee).filter(Boolean)).size > 1);
+  assert.ok(new Set(allResult.issues.map((issue) => issue.created_at)).size >= 8);
+
+  allResult.issues.forEach((issue, index) => {
+    assert.ok(issue.title.trim());
+    assert.ok(Number.isInteger(issue.number) && issue.number > 0);
+    assert.ok(Array.isArray(issue.labels));
+    assert.ok(issue.assignee === null || issue.assignee.trim().length > 0);
+    assert.equal(issue.html_url, `https://github.com/owner/repo/issues/${issue.number}`);
+    assert.ok(Number.isFinite(Date.parse(issue.created_at)));
+    assert.ok(Date.parse(issue.updated_at) >= Date.parse(issue.created_at));
+    assert.deepEqual(allResult.rows[index], {
+      'Issue Number': issue.number,
+      Title: issue.title,
+      State: issue.state,
+      Labels: issue.labels,
+      Assignee: issue.assignee ?? '',
+      URL: issue.html_url,
+      'Created At': issue.created_at,
+      'Updated At': issue.updated_at,
+    });
+  });
+});
+
+test('GitHub Issues defaults to open issues, no label filter, and a 100-issue maximum', () => {
+  const defaults = getGitHubIssuesFormDefaults();
+  assert.equal(defaults.state, 'open');
+  assert.equal(defaults.labels, '');
+  assert.equal(defaults.limit, '100');
+
+  const savedValues = getGitHubIssuesFormDefaults({ labels: 'documentation' });
+  assert.equal(savedValues.labels, 'documentation');
 });
 
 test('keeps the conversation interactive after completion and proposes issue-state changes', async () => {

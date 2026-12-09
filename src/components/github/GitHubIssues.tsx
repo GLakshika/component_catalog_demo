@@ -5,6 +5,7 @@ import { FormActions } from '../common/FormActions';
 import { FormFeedback } from '../common/FormFeedback';
 import { FormField } from '../common/FormField';
 import { SelectField } from '../common/SelectField';
+import { getGitHubIssuesFormDefaults } from './githubIssuesFormDefaults';
 
 const stateOptions = [
   { value: 'open', label: 'Open' },
@@ -13,11 +14,12 @@ const stateOptions = [
 ];
 
 export function GitHubIssues({ initialValues, highlightedFields = [], onSubmit }: CatalogFormProps) {
-  const [repository, setRepository] = useState(initialValues?.repository ?? repositories[0].value);
-  const [state, setState] = useState(initialValues?.state ?? 'open');
-  const [labels, setLabels] = useState(initialValues?.labels ?? 'bug, enhancement');
-  const [assignee, setAssignee] = useState(initialValues?.assignee ?? '');
-  const [limit, setLimit] = useState(initialValues?.limit ?? '100');
+  const defaults = getGitHubIssuesFormDefaults(initialValues);
+  const [repository, setRepository] = useState(defaults.repository);
+  const [state, setState] = useState(defaults.state);
+  const [labels, setLabels] = useState(defaults.labels);
+  const [assignee, setAssignee] = useState(defaults.assignee);
+  const [limit, setLimit] = useState(defaults.limit);
   const [error, setError] = useState('');
   const repositoryOptions = initialValues?.repository
     && !repositories.some((item) => item.value === initialValues.repository)

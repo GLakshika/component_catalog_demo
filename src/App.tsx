@@ -9,6 +9,7 @@ import {
   getConfigurationsFromIntegrationContext,
   mergeConfigurationsIntoIntegrationContext,
 } from './services/integrationContext';
+import { submitConfigurationWithWorkflowExecutionState } from './services/workflowExecutionState';
 import {
   getWorkflowExecutionData,
   getWorkflowSimulationValidationErrors,
@@ -324,33 +325,46 @@ export default function App() {
       }
     }
     submissionInFlightRef.current = true;
-    let nextConfigurations: IntegrationConfigurationState;
+    let agentRequest: Promise<void>;
     try {
-      nextConfigurations = saveComponentConfiguration(configurations, componentId, values);
+      agentRequest = submitConfigurationWithWorkflowExecutionState(
+        messages.map((message) => (
+          message.id === messageId ? { ...message, componentStatus: 'completed' as const } : message
+        )),
+        () => {
+          const nextConfigurations = saveComponentConfiguration(configurations, componentId, values);
+          const nextIntegrationContext = mergeConfigurationsIntoIntegrationContext(
+            integrationContext,
+            nextConfigurations,
+            componentId,
+          );
+          return {
+            configurations: nextConfigurations,
+            workflowReady: nextIntegrationContext.workflowReady ?? false,
+            invalidateExecution: componentId !== 'workflow-review',
+            context: nextIntegrationContext,
+            summary: summarizeConfigurationChanges(configurations, nextConfigurations, componentId),
+          };
+        },
+        (nextMessages, state) => {
+          setMessages(nextMessages);
+          setIntegrationContext(state.context);
+        },
+        (nextMessages, state) => askAgent(
+          createAgentContext(nextMessages, state.context, {
+            componentId,
+            values,
+            ...(state.summary ? { summary: state.summary } : {}),
+          }),
+          nextMessages,
+        ),
+      );
     } catch (error) {
       submissionInFlightRef.current = false;
       setAgentError(error instanceof Error ? error.message : 'The submitted configuration is incomplete.');
       return;
     }
-    const nextIntegrationContext = mergeConfigurationsIntoIntegrationContext(
-      integrationContext,
-      nextConfigurations,
-      componentId,
-    );
-    const summary = summarizeConfigurationChanges(configurations, nextConfigurations, componentId);
-    const nextMessages = messages.map((message) => (
-      message.id === messageId ? { ...message, componentStatus: 'completed' as const } : message
-    ));
-    setMessages(nextMessages);
-    setIntegrationContext(nextIntegrationContext);
-    void askAgent(
-      createAgentContext(nextMessages, nextIntegrationContext, {
-        componentId,
-        values,
-        ...(summary ? { summary } : {}),
-      }),
-      nextMessages,
-    ).finally(() => {
+    void agentRequest.finally(() => {
       submissionInFlightRef.current = false;
     });
     scrollToLatestMessage();
@@ -413,7 +427,7 @@ export default function App() {
         <div className="sidebar-section-label">WORKSPACE</div>
         <div className="sidebar-workspace">
           <span className="workspace-icon">W</span>
-          <span><strong>Integration assistant</strong><small>WSO2 Project 743</small></span>
+          <span><strong>Integration assistant</strong></span>
         </div>
         <div className="sidebar-spacer" />
         <div className="agent-mode-card">

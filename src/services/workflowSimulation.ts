@@ -88,6 +88,26 @@ const mockIssues: Omit<MockGitHubIssue, 'repository'>[] = [
     created_at: '2026-04-07T08:00:00Z',
     updated_at: '2026-04-07T08:00:00Z',
   },
+  {
+    title: 'Document supported fields in the issue export',
+    number: 751,
+    state: 'open',
+    labels: ['documentation', 'good first issue'],
+    assignee: 'monalisa',
+    html_url: 'https://github.com/mock/repository/issues/751',
+    created_at: '2025-11-18T10:20:00Z',
+    updated_at: '2026-01-21T15:40:00Z',
+  },
+  {
+    title: 'Handle unassigned issues in the Sheets preview',
+    number: 752,
+    state: 'closed',
+    labels: ['bug', 'enhancement'],
+    assignee: null,
+    html_url: 'https://github.com/mock/repository/issues/752',
+    created_at: '2026-05-12T13:05:00Z',
+    updated_at: '2026-06-03T09:30:00Z',
+  },
 ];
 
 export function getMockIssuePreview(repository: string, limit = 3): MockGitHubIssue[] {
